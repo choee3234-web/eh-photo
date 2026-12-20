@@ -1,14 +1,24 @@
 import { drawFilteredMedia } from "./filters";
 import {
   type BackdropId,
+  BRAND_LOGO_URL,
+  type CaptionColorId,
+  type CaptionFontId,
   type CapturedPhoto,
   type FilterId,
   type FrameColorId,
   getBackdropConfig,
+  getCaptionColor,
+  getCaptionFont,
   getFrameColor,
   type LayoutType,
-  SLOT_ASPECT_RATIO,
+  type PhotoAdjustments,
 } from "./photobooth";
+
+export interface NormalizedPoint {
+  x: number;
+  y: number;
+}
 
 export interface CompositeRenderOptions {
   photos: (CapturedPhoto | null)[];
@@ -17,10 +27,38 @@ export interface CompositeRenderOptions {
   /** When set, uses the selected default or custom studio backdrop image as the frame background */
   frameBackdropId?: BackdropId | null;
   customBackdropUrl?: string | null;
-  filterId: FilterId;
+  /** Result-level filter override (Original / Warm / Cool) */
+  filterId?: FilterId;
+  /** Result-level monochrome toggle (locks color photos to their own captured filterId) */
+  monochrome?: boolean;
+  /** Monochrome intensity 0..100 (default 100) */
+  monochromeIntensity?: number;
+  adjustments?: PhotoAdjustments;
   caption: string;
+  captionFontId?: CaptionFontId;
+  captionColorId?: CaptionColorId;
+  customCaptionColor?: string | null;
   dateText: string;
   showDate: boolean;
+  showLogo?: boolean;
+  logoColorId?: CaptionColorId;
+  customLogoColor?: string | null;
+  /**
+   * Output pixel scale relative to the base composite size (default 1 = full resolution).
+   * Only lowered by the export fallback when a device cannot allocate the full canvas.
+   */
+  outputScale?: number;
+  /** Optional normalized (0..1) free position for caption */
+  captionPosition?: NormalizedPoint | null;
+  /** Optional normalized (0..1) free position for date */
+  datePosition?: NormalizedPoint | null;
+}
+
+export interface SlotRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface CompositeDimensions {
@@ -41,13 +79,13 @@ export interface CompositeDimensions {
 export function getCompositeDimensions(layout: LayoutType): CompositeDimensions {
   if (layout === "strip") {
     const width = 1200;
+    const height = 3600;
     const paddingX = 68;
-    const paddingTop = 68;
-    const gap = 38;
-    const footerHeight = 250;
+    const paddingTop = 72;
+    const gap = 40;
+    const footerHeight = 312;
     const slotWidth = width - paddingX * 2;
-    const slotHeight = Math.round(slotWidth / SLOT_ASPECT_RATIO);
-    const height = paddingTop + slotHeight * 4 + gap * 3 + footerHeight;
+    const slotHeight = Math.floor((height - paddingTop - footerHeight - gap * 3) / 4);
 
     return {
       width,
@@ -61,19 +99,99 @@ export function getCompositeDimensions(layout: LayoutType): CompositeDimensions 
       cols: 1,
       rows: 4,
       cutCount: 4,
-      slotRadius: 10,
+      slotRadius: 0,
+    };
+  }
+
+  if (layout === "rows3") {
+    const width = 1800;
+    const height = 2700;
+    const paddingX = 76;
+    const paddingTop = 210;
+    const gap = 36;
+    const footerHeight = 210;
+    const slotWidth = width - paddingX * 2;
+    const slotHeight = Math.floor((height - paddingTop - footerHeight - gap * 2) / 3);
+
+    return {
+      width,
+      height,
+      paddingX,
+      paddingTop,
+      footerHeight,
+      gap,
+      slotWidth,
+      slotHeight,
+      cols: 1,
+      rows: 3,
+      cutCount: 3,
+      slotRadius: 0,
+    };
+  }
+
+  if (layout === "diagonal2") {
+    const width = 1800;
+    const height = 2700;
+    const paddingX = 88;
+    const paddingTop = 96;
+    const gap = 48;
+    const footerHeight = 96;
+    const slotWidth = Math.floor((width - paddingX * 2 - gap) / 2);
+    const slotHeight = Math.floor((height - paddingTop - footerHeight - gap) / 2);
+
+    return {
+      width,
+      height,
+      paddingX,
+      paddingTop,
+      footerHeight,
+      gap,
+      slotWidth,
+      slotHeight,
+      cols: 2,
+      rows: 2,
+      cutCount: 2,
+      slotRadius: 0,
+    };
+  }
+
+  if (layout === "hero3") {
+    const width = 1800;
+    const height = 2700;
+    const paddingX = 76;
+    const paddingTop = 210;
+    const gap = 32;
+    const footerHeight = 210;
+    const heroWidth = width - paddingX * 2;
+    const subWidth = Math.floor((heroWidth - gap * 2) / 3);
+    const subHeight = 580;
+    const heroHeight = height - paddingTop - footerHeight - gap - subHeight;
+
+    return {
+      width,
+      height,
+      paddingX,
+      paddingTop,
+      footerHeight,
+      gap,
+      slotWidth: subWidth,
+      slotHeight: heroHeight,
+      cols: 3,
+      rows: 2,
+      cutCount: 4,
+      slotRadius: 0,
     };
   }
 
   if (layout === "grid3x3") {
-    const width = 2200;
-    const paddingX = 76;
-    const paddingTop = 76;
-    const gap = 32;
-    const footerHeight = 220;
+    const width = 1800;
+    const height = 2700;
+    const paddingX = 72;
+    const paddingTop = 77;
+    const gap = 28;
+    const footerHeight = 230;
     const slotWidth = Math.floor((width - paddingX * 2 - gap * 2) / 3);
-    const slotHeight = Math.round(slotWidth / SLOT_ASPECT_RATIO);
-    const height = paddingTop + slotHeight * 3 + gap * 2 + footerHeight;
+    const slotHeight = Math.floor((height - paddingTop - footerHeight - gap * 2) / 3);
 
     return {
       width,
@@ -87,19 +205,19 @@ export function getCompositeDimensions(layout: LayoutType): CompositeDimensions 
       cols: 3,
       rows: 3,
       cutCount: 9,
-      slotRadius: 10,
+      slotRadius: 0,
     };
   }
 
-  // 2x2 grid layout
-  const width = 2000;
+  // 2x2 grid layout (1800x2700)
+  const width = 1800;
+  const height = 2700;
   const paddingX = 76;
   const paddingTop = 76;
-  const gap = 38;
-  const footerHeight = 230;
+  const gap = 36;
+  const footerHeight = 260;
   const slotWidth = Math.floor((width - paddingX * 2 - gap) / 2);
-  const slotHeight = Math.round(slotWidth / SLOT_ASPECT_RATIO);
-  const height = paddingTop + slotHeight * 2 + gap + footerHeight;
+  const slotHeight = Math.floor((height - paddingTop - footerHeight - gap) / 2);
 
   return {
     width,
@@ -117,6 +235,50 @@ export function getCompositeDimensions(layout: LayoutType): CompositeDimensions 
   };
 }
 
+export function getSlotRects(layout: LayoutType, dims: CompositeDimensions): SlotRect[] {
+  if (layout === "diagonal2") {
+    return [
+      {
+        x: dims.paddingX,
+        y: dims.paddingTop,
+        w: dims.slotWidth,
+        h: dims.slotHeight,
+      },
+      {
+        x: dims.paddingX + dims.slotWidth + dims.gap,
+        y: dims.paddingTop + dims.slotHeight + dims.gap,
+        w: dims.slotWidth,
+        h: dims.slotHeight,
+      },
+    ];
+  }
+
+  if (layout === "hero3") {
+    const heroW = dims.width - dims.paddingX * 2;
+    const heroH = dims.slotHeight;
+    const subW = Math.floor((heroW - dims.gap * 2) / 3);
+    const subH = dims.height - dims.paddingTop - heroH - dims.gap - dims.footerHeight;
+    const subY = dims.paddingTop + heroH + dims.gap;
+    return [
+      { x: dims.paddingX, y: dims.paddingTop, w: heroW, h: heroH },
+      { x: dims.paddingX, y: subY, w: subW, h: subH },
+      { x: dims.paddingX + subW + dims.gap, y: subY, w: subW, h: subH },
+      { x: dims.paddingX + (subW + dims.gap) * 2, y: subY, w: subW, h: subH },
+    ];
+  }
+
+  return Array.from({ length: dims.cutCount }, (_, idx) => {
+    const col = idx % dims.cols;
+    const row = Math.floor(idx / dims.cols);
+    return {
+      x: dims.paddingX + col * (dims.slotWidth + dims.gap),
+      y: dims.paddingTop + row * (dims.slotHeight + dims.gap),
+      w: dims.slotWidth,
+      h: dims.slotHeight,
+    };
+  });
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -124,6 +286,107 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error("이미지를 불러올 수 없습니다."));
     img.src = src;
   });
+}
+
+function isLightColor(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return true;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 140;
+}
+
+function drawLegibleText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  color: string,
+  maxWidth?: number
+): void {
+  const light = isLightColor(color);
+  ctx.save();
+  ctx.shadowColor = light ? "rgba(0, 0, 0, 0.72)" : "rgba(255, 255, 255, 0.72)";
+  ctx.shadowBlur = light ? 10 : 8;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = light ? 2 : 1;
+
+  ctx.strokeStyle = light ? "rgba(0, 0, 0, 0.36)" : "rgba(255, 255, 255, 0.45)";
+  ctx.lineWidth = light ? 3 : 2.5;
+  ctx.lineJoin = "round";
+  if (maxWidth !== undefined) {
+    ctx.strokeText(text, x, y, maxWidth);
+  } else {
+    ctx.strokeText(text, x, y);
+  }
+
+  ctx.fillStyle = color;
+  if (maxWidth !== undefined) {
+    ctx.fillText(text, x, y, maxWidth);
+  } else {
+    ctx.fillText(text, x, y);
+  }
+  ctx.restore();
+}
+
+function createTintedLogoCanvas(
+  logoImg: HTMLImageElement,
+  color: string,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  const offscreen = document.createElement("canvas");
+  offscreen.width = width;
+  offscreen.height = height;
+  const octx = offscreen.getContext("2d");
+  if (!octx) return offscreen;
+
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = "high";
+  octx.drawImage(logoImg, 0, 0, width, height);
+  octx.globalCompositeOperation = "source-in";
+  octx.fillStyle = color;
+  octx.fillRect(0, 0, width, height);
+  return offscreen;
+}
+
+export function getDefaultTextPositions(
+  layout: LayoutType,
+  dims: CompositeDimensions,
+  hasCaption: boolean,
+  hasDate: boolean
+): { captionPos: NormalizedPoint; datePos: NormalizedPoint } {
+  if (layout === "diagonal2") {
+    const cx = (dims.paddingX + dims.slotWidth + dims.gap + dims.slotWidth / 2) / dims.width;
+    const topY = dims.paddingTop;
+    const h = dims.slotHeight;
+    if (hasCaption && hasDate) {
+      return {
+        captionPos: { x: cx, y: (topY + h * 0.44) / dims.height },
+        datePos: { x: cx, y: (topY + h * 0.58) / dims.height },
+      };
+    }
+    const singleY = (topY + h * 0.52) / dims.height;
+    return {
+      captionPos: { x: cx, y: singleY },
+      datePos: { x: cx, y: singleY },
+    };
+  }
+
+  const footerTop = dims.height - dims.footerHeight;
+  const cx = 0.5;
+  if (hasCaption && hasDate) {
+    return {
+      captionPos: { x: cx, y: (footerTop + dims.footerHeight * 0.38) / dims.height },
+      datePos: { x: cx, y: (footerTop + dims.footerHeight * 0.72) / dims.height },
+    };
+  }
+  const singleY = (footerTop + dims.footerHeight * 0.52) / dims.height;
+  return {
+    captionPos: { x: cx, y: singleY },
+    datePos: { x: cx, y: singleY },
+  };
 }
 
 /**
@@ -140,9 +403,21 @@ export async function renderCompositeToCanvas(
     frameBackdropId = null,
     customBackdropUrl = null,
     filterId,
+    monochrome = false,
+    monochromeIntensity = 100,
+    adjustments,
     caption,
+    captionFontId = "sans",
+    captionColorId = "auto",
+    customCaptionColor: customCaptionColorProp = null,
     dateText,
     showDate,
+    showLogo = true,
+    logoColorId = "auto",
+    customLogoColor: customLogoColorProp = null,
+    captionPosition = null,
+    datePosition = null,
+    outputScale = 1,
   } = options;
   const dims = getCompositeDimensions(layout);
   const color = getFrameColor(frameColorId);
@@ -150,13 +425,17 @@ export async function renderCompositeToCanvas(
     ? getBackdropConfig(frameBackdropId, customBackdropUrl)
     : null;
 
-  canvas.width = dims.width;
-  canvas.height = dims.height;
+  canvas.width = Math.round(dims.width * outputScale);
+  canvas.height = Math.round(dims.height * outputScale);
 
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Canvas 2D 컨텍스트를 생성할 수 없습니다.");
   }
+  // All drawing below uses base (full-resolution) coordinates; scale only if a fallback is active
+  if (outputScale !== 1) ctx.scale(outputScale, outputScale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 
   let textColor = color.text;
   let subTextColor = color.subText;
@@ -216,37 +495,39 @@ export async function renderCompositeToCanvas(
   );
 
   // Draw each slot
-  for (let idx = 0; idx < dims.cutCount; idx++) {
-    const col = idx % dims.cols;
-    const row = Math.floor(idx / dims.cols);
-    const x = dims.paddingX + col * (dims.slotWidth + dims.gap);
-    const y = dims.paddingTop + row * (dims.slotHeight + dims.gap);
+  const slotRects = getSlotRects(layout, dims);
+  for (let idx = 0; idx < slotRects.length; idx++) {
+    const { x, y, w, h } = slotRects[idx];
     const img = loadedImages[idx];
 
     if (img) {
       drawFilteredMedia(ctx, img, {
         dx: x,
         dy: y,
-        dw: dims.slotWidth,
-        dh: dims.slotHeight,
-        filterId,
+        dw: w,
+        dh: h,
+        filterId: filterId ?? photos[idx]?.filterId ?? "original",
+        monochrome,
+        monochromeIntensity,
+        adjustments,
         mirrored: false, // Raw photo is already stored mirrored to match preview
         sourceWidth: img.naturalWidth || img.width,
         sourceHeight: img.naturalHeight || img.height,
         radius: dims.slotRadius,
+        framing: photos[idx]?.framing ?? null,
       });
     } else {
       ctx.save();
       ctx.fillStyle = slotEmptyColor;
       ctx.beginPath();
-      ctx.roundRect(x, y, dims.slotWidth, dims.slotHeight, dims.slotRadius);
+      ctx.roundRect(x, y, w, h, dims.slotRadius);
       ctx.fill();
 
       ctx.strokeStyle = borderColor;
       ctx.lineWidth = 3;
       ctx.setLineDash([14, 10]);
       ctx.beginPath();
-      ctx.roundRect(x + 10, y + 10, dims.slotWidth - 20, dims.slotHeight - 20, dims.slotRadius);
+      ctx.roundRect(x + 10, y + 10, w - 20, h - 20, dims.slotRadius);
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -254,58 +535,181 @@ export async function renderCompositeToCanvas(
       ctx.font = `600 ${layout === "strip" ? 84 : layout === "grid3x3" ? 54 : 68}px ui-monospace, SFMono-Regular, Menlo, monospace`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`0${idx + 1}`, x + dims.slotWidth / 2, y + dims.slotHeight / 2);
+      ctx.fillText(`0${idx + 1}`, x + w / 2, y + h / 2);
       ctx.restore();
     }
   }
 
-  // Footer text area (custom caption + date stamp)
+  // Text & brand logo area (adapts naturally per layout & presence of caption/date)
   const footerTop = dims.height - dims.footerHeight;
-  const centerX = dims.width / 2;
   const trimmedCaption = caption.trim();
   const hasCaption = trimmedCaption.length > 0;
   const hasDate = showDate && dateText.trim().length > 0;
+  const hasText = hasCaption || hasDate;
+
+  let logoImg: HTMLImageElement | null = null;
+  if (showLogo) {
+    try {
+      logoImg = await loadImage(BRAND_LOGO_URL);
+    } catch {
+      logoImg = null;
+    }
+  }
+
+  const naturalRatio =
+    logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0
+      ? logoImg.naturalWidth / logoImg.naturalHeight
+      : 1;
+
+  // Determine logo height & center coordinates based on layout + text presence
+  let logoHeight = 0;
+  let logoCenterX = dims.width / 2;
+  let logoCenterY = footerTop + dims.footerHeight / 2;
+
+  if (logoImg) {
+    if (layout === "rows3" || layout === "hero3") {
+      logoHeight = Math.round(dims.paddingTop * 0.28);
+      logoCenterX = dims.width / 2;
+      logoCenterY = Math.round(dims.paddingTop * 0.52);
+    } else if (layout === "diagonal2") {
+      // Bottom-left empty space: subtle logo centered cleanly
+      const zoneX = dims.paddingX + dims.slotWidth / 2;
+      const zoneY = dims.paddingTop + dims.slotHeight + dims.gap;
+      logoHeight = Math.round(dims.slotHeight * 0.13);
+      logoCenterX = zoneX;
+      logoCenterY = zoneY + Math.round(dims.slotHeight * 0.5);
+    } else if (layout === "grid3x3") {
+      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.24 : 0.28));
+      const lw = Math.round(logoHeight * naturalRatio);
+      logoCenterX = dims.width - dims.paddingX - Math.round(lw / 2);
+      logoCenterY = footerTop + Math.round(dims.footerHeight * 0.5);
+    } else {
+      // strip / grid: centered when no text; shifts smoothly to bottom-right when text is shown
+      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.24 : 0.28));
+      const lw = Math.round(logoHeight * naturalRatio);
+      logoCenterX = hasText
+        ? dims.width - dims.paddingX - Math.round(lw / 2)
+        : Math.round(dims.width / 2);
+      logoCenterY = footerTop + Math.round(dims.footerHeight * 0.5);
+    }
+  }
+
+  const logoWidth = Math.round(logoHeight * naturalRatio);
 
   ctx.save();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
 
-  const fontStack =
-    '"Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", ui-sans-serif, system-ui, sans-serif';
+  const captionFont = getCaptionFont(captionFontId);
+  const customCaptionColor =
+    captionColorId === "custom"
+      ? customCaptionColorProp
+      : getCaptionColor(captionColorId).color;
+  const resolvedCaptionColor = customCaptionColor ?? textColor;
+  const resolvedDateColor = customCaptionColor ?? subTextColor;
   const monoStack =
     'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace';
 
-  if (hasCaption && hasDate) {
-    ctx.fillStyle = textColor;
-    ctx.font = `700 ${layout === "strip" ? 56 : 58}px ${fontStack}`;
-    ctx.fillText(
-      trimmedCaption,
-      centerX,
-      footerTop + dims.footerHeight * 0.42,
-      dims.width - dims.paddingX * 2
-    );
+  // Independent caption & date positions
+  const defaults = getDefaultTextPositions(layout, dims, hasCaption, hasDate);
+  const resolvedCaptionPos = captionPosition ?? defaults.captionPos;
+  const resolvedDatePos = datePosition ?? defaults.datePos;
 
-    ctx.fillStyle = subTextColor;
-    ctx.font = `500 36px ${monoStack}`;
-    ctx.letterSpacing = "4px";
-    ctx.fillText(dateText, centerX, footerTop + dims.footerHeight * 0.72);
-  } else if (hasCaption) {
-    ctx.fillStyle = textColor;
-    ctx.font = `700 ${layout === "strip" ? 58 : 62}px ${fontStack}`;
-    ctx.fillText(
+  const captionMaxWidth =
+    captionPosition || layout === "rows3" || layout === "hero3"
+      ? dims.width - dims.paddingX * 2
+      : layout === "diagonal2"
+        ? dims.slotWidth - 36
+        : dims.width - dims.paddingX * 2 - (logoImg ? logoWidth * 2 + 28 : 0);
+
+  if (hasCaption) {
+    ctx.font = `700 ${layout === "strip" ? 54 : layout === "diagonal2" ? 48 : 58}px ${captionFont.fontFamily}`;
+    drawLegibleText(
+      ctx,
       trimmedCaption,
-      centerX,
-      footerTop + dims.footerHeight * 0.52,
-      dims.width - dims.paddingX * 2
+      Math.round(resolvedCaptionPos.x * dims.width),
+      Math.round(resolvedCaptionPos.y * dims.height),
+      resolvedCaptionColor,
+      captionMaxWidth
     );
-  } else if (hasDate) {
-    ctx.fillStyle = textColor;
-    ctx.font = `600 ${layout === "strip" ? 42 : 44}px ${monoStack}`;
-    ctx.letterSpacing = "5px";
-    ctx.fillText(dateText, centerX, footerTop + dims.footerHeight * 0.52);
+  }
+
+  if (hasDate) {
+    ctx.font = `500 ${layout === "diagonal2" ? 32 : layout === "strip" ? 38 : 40}px ${monoStack}`;
+    ctx.letterSpacing = "4px";
+    drawLegibleText(
+      ctx,
+      dateText,
+      Math.round(resolvedDatePos.x * dims.width),
+      Math.round(resolvedDatePos.y * dims.height),
+      resolvedDateColor
+    );
+  }
+
+  if (logoImg && logoWidth > 0 && logoHeight > 0) {
+    const resolvedLogoColor =
+      (logoColorId === "custom"
+        ? customLogoColorProp
+        : getCaptionColor(logoColorId).color) ?? textColor;
+    const tintedLogo = createTintedLogoCanvas(logoImg, resolvedLogoColor, logoWidth, logoHeight);
+    const lightLogo = isLightColor(resolvedLogoColor);
+    ctx.save();
+    ctx.shadowColor = lightLogo ? "rgba(0, 0, 0, 0.5)" : "rgba(255, 255, 255, 0.45)";
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 1;
+    ctx.translate(logoCenterX, logoCenterY);
+    ctx.rotate((24 * Math.PI) / 180);
+    ctx.drawImage(tintedLogo, -logoWidth / 2, -logoHeight / 2, logoWidth, logoHeight);
+    ctx.restore();
   }
 
   ctx.restore();
+}
+
+/** Output scales tried in order; later ones only when the device cannot allocate/encode the full canvas. */
+const EXPORT_SCALE_STEPS = [1, 0.75, 0.5, 0.35];
+
+export interface CompositeExportResult {
+  blob: Blob;
+  width: number;
+  height: number;
+  scale: number;
+}
+
+/**
+ * Renders the final PNG on an offscreen canvas at full resolution (independent of
+ * devicePixelRatio / on-screen size). If the browser (e.g. iOS Safari) fails to allocate the
+ * canvas, returns a blank image or cannot encode it, retries at progressively smaller scales
+ * instead of saving an empty file.
+ */
+export async function renderCompositeToBlob(
+  options: CompositeRenderOptions
+): Promise<CompositeExportResult> {
+  let lastError: unknown = null;
+  for (const scale of EXPORT_SCALE_STEPS) {
+    const canvas = document.createElement("canvas");
+    try {
+      await renderCompositeToCanvas(canvas, { ...options, outputScale: scale });
+      const ctx = canvas.getContext("2d");
+      if (!ctx || canvas.width === 0 || canvas.height === 0) {
+        throw new Error("캔버스를 만들 수 없습니다.");
+      }
+      // The frame background is opaque, so a transparent probe pixel means a failed/blank canvas
+      const probe = ctx.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1);
+      if (probe.data[3] === 0) throw new Error("빈 캔버스가 감지되었습니다.");
+      const blob = await canvasToBlob(canvas);
+      if (blob.size < 1024) throw new Error("PNG 생성 결과가 비어 있습니다.");
+      return { blob, width: canvas.width, height: canvas.height, scale };
+    } catch (err) {
+      lastError = err;
+    } finally {
+      // Release backing store promptly (important for iOS canvas memory budget)
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("PNG 파일 생성에 실패했습니다.");
 }
 
 export function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {

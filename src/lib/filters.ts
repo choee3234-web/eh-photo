@@ -1,4 +1,11 @@
-import { computeCoverCrop, type FilterId, getFilterConfig } from "./photobooth";
+import {
+  computeFramedCrop,
+  type PhotoFraming,
+  DEFAULT_PHOTO_ADJUSTMENTS,
+  type FilterId,
+  getFilterConfig,
+  type PhotoAdjustments,
+} from "./photobooth";
 
 let cachedFilterSupport: boolean | null = null;
 
@@ -25,7 +32,6 @@ export function supportsCanvasFilter(): boolean {
     ctx.fillStyle = "rgb(200, 100, 50)";
     ctx.fillRect(0, 0, 4, 4);
     const data = ctx.getImageData(0, 0, 1, 1).data;
-    // Grayscale converts unequal RGB into near-equal RGB channels
     cachedFilterSupport = Math.abs(data[0] - data[1]) < 4 && Math.abs(data[1] - data[2]) < 4;
   } catch {
     cachedFilterSupport = false;
@@ -40,6 +46,42 @@ function clampByte(value: number): number {
   return value;
 }
 
+function buildAdjustmentsCssFilter(adj?: PhotoAdjustments): string {
+  if (!adj) return "";
+  const parts: string[] = [];
+  if (adj.brightness !== 0) {
+    parts.push(`brightness(${(1 + adj.brightness / 100).toFixed(2)})`);
+  }
+  if (adj.contrast !== 0) {
+    parts.push(`contrast(${(1 + adj.contrast / 100).toFixed(2)})`);
+  }
+  if (adj.saturate !== 0) {
+    parts.push(`saturate(${(1 + adj.saturate / 100).toFixed(2)})`);
+  }
+  if (adj.warmth > 0) {
+    parts.push(`sepia(${((adj.warmth / 100) * 0.45).toFixed(2)})`);
+  } else if (adj.warmth < 0) {
+    parts.push(`hue-rotate(${((adj.warmth / 50) * 10).toFixed(1)}deg)`);
+  }
+  return parts.join(" ");
+}
+
+function hasAdjustments(adj?: PhotoAdjustments): boolean {
+  if (!adj) return false;
+  return (
+    adj.brightness !== 0 ||
+    adj.contrast !== 0 ||
+    adj.saturate !== 0 ||
+    adj.warmth !== 0
+  );
+}
+function buildMonochromeCssFilter(filterCss: string, intensity: number): string {
+  const t = Math.max(0, Math.min(100, intensity)) / 100;
+  if (t <= 0) return filterCss;
+  const bw = `grayscale(${t.toFixed(2)}) contrast(${(1 + 0.12 * t).toFixed(2)}) brightness(${(1 + 0.1 * t).toFixed(2)})`;
+  return filterCss !== "none" && t < 1 ? `${filterCss} ${bw}` : bw;
+}
+
 /**
  * Pixel-level fallback for browsers where CanvasRenderingContext2D.filter is unavailable.
  */
@@ -49,9 +91,13 @@ function applyPixelFilterFallback(
   dy: number,
   dw: number,
   dh: number,
-  filterId: FilterId
+  filterId: FilterId,
+  monochrome: boolean,
+  monochromeIntensity: number,
+  adjustments: PhotoAdjustments
 ): void {
-  if (filterId === "original") return;
+  const t = monochrome ? Math.max(0, Math.min(100, monochromeIntensity)) / 100 : 0;
+  if (filterId === "original" && t <= 0 && !hasAdjustments(adjustments)) return;
 
   const rx = Math.max(0, Math.round(dx));
   const ry = Math.max(0, Math.round(dy));
@@ -67,40 +113,57 @@ function applyPixelFilterFallback(
     let g = d[i + 1];
     let b = d[i + 2];
 
-    if (filterId === "bw") {
-      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-      const bright = gray * 1.04;
-      const contrasted = (bright - 128) * 1.38 + 128;
-      r = contrasted;
-      g = contrasted;
-      b = contrasted;
-    } else if (filterId === "warm") {
-      // Soft sepia blend (0.28)
+    if (filterId === "warm" && (!monochrome || t < 1)) {
       const sr = 0.393 * r + 0.769 * g + 0.189 * b;
       const sg = 0.349 * r + 0.686 * g + 0.168 * b;
       const sb = 0.272 * r + 0.534 * g + 0.131 * b;
       r = r * 0.72 + sr * 0.28;
       g = g * 0.72 + sg * 0.28;
       b = b * 0.72 + sb * 0.28;
-      // Slight saturate(1.16) + brightness(1.03) + contrast(1.06)
       const avg = 0.299 * r + 0.587 * g + 0.114 * b;
-      r = (avg + (r - avg) * 1.16) * 1.03;
-      g = (avg + (g - avg) * 1.16) * 1.03;
-      b = (avg + (b - avg) * 1.16) * 1.03;
+      r = (avg + (r - avg) * 1.18) * 1.04;
+      g = (avg + (g - avg) * 1.18) * 1.04;
+      b = (avg + (b - avg) * 1.18) * 1.04;
       r = (r - 128) * 1.06 + 128;
       g = (g - 128) * 1.06 + 128;
       b = (b - 128) * 1.06 + 128;
-    } else if (filterId === "bright") {
-      r *= 1.12;
-      g *= 1.12;
+    } else if (filterId === "cool" && (!monochrome || t < 1)) {
+      r *= 0.96;
+      g *= 1.03;
       b *= 1.12;
-      r = (r - 128) * 0.95 + 128;
-      g = (g - 128) * 0.95 + 128;
-      b = (b - 128) * 0.95 + 128;
+      r = (r - 128) * 1.08 + 128;
+      g = (g - 128) * 1.08 + 128;
+      b = (b - 128) * 1.08 + 128;
+    }
+
+    if (t > 0) {
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+      const bright = gray * (1 + 0.1 * t);
+      const contrasted = (bright - 128) * (1 + 0.12 * t) + 128;
+      r = r * (1 - t) + contrasted * t;
+      g = g * (1 - t) + contrasted * t;
+      b = b * (1 - t) + contrasted * t;
+    }
+
+    if (hasAdjustments(adjustments)) {
+      const bMul = 1 + adjustments.brightness / 100;
+      const cMul = 1 + adjustments.contrast / 100;
+      const sMul = 1 + adjustments.saturate / 100;
+      r *= bMul;
+      g *= bMul;
+      b *= bMul;
       const avg = 0.299 * r + 0.587 * g + 0.114 * b;
-      r = avg + (r - avg) * 1.08;
-      g = avg + (g - avg) * 1.08;
-      b = avg + (b - avg) * 1.08;
+      r = avg + (r - avg) * sMul;
+      g = avg + (g - avg) * sMul;
+      b = avg + (b - avg) * sMul;
+      r = (r - 128) * cMul + 128;
+      g = (g - 128) * cMul + 128;
+      b = (b - 128) * cMul + 128;
+      if (adjustments.warmth !== 0) {
+        const w = adjustments.warmth / 100;
+        r += w * 28;
+        b -= w * 28;
+      }
     }
 
     d[i] = clampByte(r);
@@ -120,48 +183,48 @@ function drawFilterOverlay(
   dy: number,
   dw: number,
   dh: number,
-  filterId: FilterId
+  filterId: FilterId,
+  monochrome: boolean,
+  monochromeIntensity: number
 ): void {
-  if (filterId === "original") return;
+  const t = monochrome ? Math.max(0, Math.min(100, monochromeIntensity)) / 100 : 0;
+  if (filterId === "original" && t <= 0) return;
 
   ctx.save();
   ctx.beginPath();
   ctx.rect(dx, dy, dw, dh);
   ctx.clip();
 
-  if (filterId === "bw") {
+  if (t > 0) {
     const cx = dx + dw / 2;
     const cy = dy + dh / 2;
     const radius = Math.max(dw, dh) * 0.72;
     const vignette = ctx.createRadialGradient(cx, cy, radius * 0.35, cx, cy, radius);
     vignette.addColorStop(0, "rgba(0,0,0,0)");
-    vignette.addColorStop(1, "rgba(0,0,0,0.22)");
+    vignette.addColorStop(1, `rgba(0,0,0,${(0.08 * t).toFixed(2)})`);
     ctx.fillStyle = vignette;
     ctx.fillRect(dx, dy, dw, dh);
   } else if (filterId === "warm") {
-    // Subtle warm film tint
-    ctx.fillStyle = "rgba(255, 198, 130, 0.08)";
+    ctx.fillStyle = "rgba(255, 196, 128, 0.08)";
     ctx.fillRect(dx, dy, dw, dh);
-    // Soft analog vignette
     const cx = dx + dw / 2;
     const cy = dy + dh / 2;
     const radius = Math.max(dw, dh) * 0.75;
     const vignette = ctx.createRadialGradient(cx, cy, radius * 0.32, cx, cy, radius);
-    vignette.addColorStop(0, "rgba(255, 224, 178, 0.05)");
-    vignette.addColorStop(1, "rgba(62, 34, 12, 0.16)");
+    vignette.addColorStop(0, "rgba(255, 224, 178, 0.04)");
+    vignette.addColorStop(1, "rgba(62, 34, 12, 0.14)");
     ctx.fillStyle = vignette;
     ctx.fillRect(dx, dy, dw, dh);
-  } else if (filterId === "bright") {
-    // Subtle pearl-pink bright wash ("뽀샤시" tone)
-    ctx.fillStyle = "rgba(255, 240, 246, 0.12)";
+  } else if (filterId === "cool") {
+    ctx.fillStyle = "rgba(170, 212, 255, 0.10)";
     ctx.fillRect(dx, dy, dw, dh);
     const cx = dx + dw / 2;
     const cy = dy + dh / 2;
-    const radius = Math.max(dw, dh) * 0.78;
-    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-    glow.addColorStop(0, "rgba(255, 255, 255, 0.10)");
-    glow.addColorStop(1, "rgba(255, 238, 244, 0.04)");
-    ctx.fillStyle = glow;
+    const radius = Math.max(dw, dh) * 0.76;
+    const vignette = ctx.createRadialGradient(cx, cy, radius * 0.36, cx, cy, radius);
+    vignette.addColorStop(0, "rgba(235, 246, 255, 0.05)");
+    vignette.addColorStop(1, "rgba(16, 36, 62, 0.12)");
+    ctx.fillStyle = vignette;
     ctx.fillRect(dx, dy, dw, dh);
   }
 
@@ -174,11 +237,16 @@ export interface DrawFilteredOptions {
   dw: number;
   dh: number;
   filterId: FilterId;
+  monochrome?: boolean;
+  monochromeIntensity?: number;
+  adjustments?: PhotoAdjustments;
   mirrored?: boolean;
   sourceWidth: number;
   sourceHeight: number;
   /** Optional rounded corner radius */
   radius?: number;
+  /** Optional per-cut framing (zoom + pan) */
+  framing?: PhotoFraming | null;
 }
 
 /**
@@ -190,16 +258,39 @@ export function drawFilteredMedia(
   source: CanvasImageSource,
   options: DrawFilteredOptions
 ): void {
-  const { dx, dy, dw, dh, filterId, mirrored = false, sourceWidth, sourceHeight, radius = 0 } =
-    options;
+  const {
+    dx,
+    dy,
+    dw,
+    dh,
+    filterId,
+    monochrome = false,
+    monochromeIntensity = 100,
+    adjustments = DEFAULT_PHOTO_ADJUSTMENTS,
+    mirrored = false,
+    sourceWidth,
+    sourceHeight,
+    radius = 0,
+    framing = null,
+  } = options;
 
   if (sourceWidth <= 0 || sourceHeight <= 0 || dw <= 0 || dh <= 0) return;
 
-  const crop = computeCoverCrop(sourceWidth, sourceHeight, dw / dh);
+  const crop = computeFramedCrop(sourceWidth, sourceHeight, dw / dh, framing);
   const filter = getFilterConfig(filterId);
+  const baseFilter = monochrome
+    ? buildMonochromeCssFilter(filter.cssFilter, monochromeIntensity)
+    : filter.cssFilter;
+  const adjFilter = buildAdjustmentsCssFilter(adjustments);
+  const activeCssFilter = [baseFilter !== "none" ? baseFilter : "", adjFilter]
+    .filter(Boolean)
+    .join(" ") || "none";
   const canUseFilter = supportsCanvasFilter();
 
   ctx.save();
+  // High-quality resampling when scaling the source into the output slot
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 
   if (radius > 0) {
     ctx.beginPath();
@@ -214,8 +305,8 @@ export function drawFilteredMedia(
     ctx.translate(dx, dy);
   }
 
-  if (canUseFilter && filter.cssFilter !== "none") {
-    ctx.filter = filter.cssFilter;
+  if (canUseFilter && activeCssFilter !== "none") {
+    ctx.filter = activeCssFilter;
   } else {
     ctx.filter = "none";
   }
@@ -224,9 +315,22 @@ export function drawFilteredMedia(
   ctx.filter = "none";
   ctx.restore();
 
-  if (!canUseFilter && filterId !== "original") {
-    applyPixelFilterFallback(ctx, dx, dy, dw, dh, filterId);
+  if (
+    !canUseFilter &&
+    (filterId !== "original" || (monochrome && monochromeIntensity > 0) || hasAdjustments(adjustments))
+  ) {
+    applyPixelFilterFallback(
+      ctx,
+      dx,
+      dy,
+      dw,
+      dh,
+      filterId,
+      monochrome,
+      monochromeIntensity,
+      adjustments
+    );
   }
 
-  drawFilterOverlay(ctx, dx, dy, dw, dh, filterId);
+  drawFilterOverlay(ctx, dx, dy, dw, dh, filterId, monochrome, monochromeIntensity);
 }

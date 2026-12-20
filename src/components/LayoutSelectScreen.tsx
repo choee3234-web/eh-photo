@@ -1,65 +1,139 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
 import { cn } from "cn";
 
+import { FooterCredit } from "@/components/FooterCredit";
 import { Button } from "@/components/ui/button";
-import { LAYOUT_OPTIONS, type LayoutType } from "@/lib/photobooth";
+import { BRAND_LOGO_URL, LAYOUT_OPTIONS, type LayoutType } from "@/lib/photobooth";
 
 interface LayoutSelectScreenProps {
   selectedLayout: LayoutType;
-  onSelect: (layout: LayoutType) => void;
-  onBackToIntro: () => void;
+  onSelectChange: (layout: LayoutType) => void;
+  onStartShooting: () => void;
 }
 
-function LayoutSchematic({ layout }: { layout: LayoutType }) {
+function FrameLogoMark({ className }: { className?: string }) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={BRAND_LOGO_URL}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
+      className={cn(
+        "pointer-events-none select-none object-contain brightness-0 invert rotate-[24deg] opacity-90",
+        className
+      )}
+    />
+  );
+}
+
+/**
+ * 6 minimalist black photo-booth frame cutouts with white photo windows and brand logo,
+ * matching the user's 2x3 reference layout.
+ */
+function MinimalFrameCutout({ layout, active }: { layout: LayoutType; active: boolean }) {
+  const frameClasses = cn(
+    "relative flex flex-col bg-black border transition-all duration-200",
+    active
+      ? "border-white shadow-[0_0_28px_rgba(255,255,255,0.28)] scale-[1.04]"
+      : "border-white/30 opacity-85 group-hover:opacity-100 group-hover:border-white/65 group-hover:scale-[1.02]"
+  );
+
+  // 1. 1x4 vertical strip (logo bottom-center)
   if (layout === "strip") {
     return (
-      <div className="flex h-36 w-[74px] flex-col gap-1.5 rounded-lg bg-white p-2 shadow-[0_14px_30px_rgba(0,0,0,0.55)]">
-        {[0, 1, 2, 3].map((idx) => (
-          <div
-            key={idx}
-            className="flex-1 rounded-[2px] bg-zinc-900/90 ring-1 ring-black/10"
-          />
-        ))}
-        <div className="h-2.5 flex items-center justify-center">
-          <div className="h-1 w-8 rounded-full bg-zinc-300" />
-        </div>
-      </div>
-    );
-  }
-
-  if (layout === "grid") {
-    return (
-      <div className="flex h-32 w-36 flex-col gap-1.5 rounded-lg bg-white p-2.5 shadow-[0_14px_30px_rgba(0,0,0,0.55)]">
-        <div className="grid flex-1 grid-cols-2 gap-1.5">
+      <div className={cn(frameClasses, "h-44 w-[76px] sm:h-52 sm:w-[90px] gap-1.5 p-2 pb-1.5")}>
+        <div className="flex flex-1 flex-col gap-1.5">
           {[0, 1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="rounded-[2px] bg-zinc-900/90 ring-1 ring-black/10"
-            />
+            <div key={idx} className="flex-1 bg-zinc-100" />
           ))}
         </div>
-        <div className="h-2.5 flex items-center justify-center">
-          <div className="h-1 w-10 rounded-full bg-zinc-300" />
+        <div className="flex h-6 items-center justify-center">
+          <FrameLogoMark className="size-3" />
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex h-36 w-36 flex-col gap-1.5 rounded-lg bg-white p-2.5 shadow-[0_14px_30px_rgba(0,0,0,0.55)]">
-      <div className="grid flex-1 grid-cols-3 gap-1">
-        {Array.from({ length: 9 }).map((_, idx) => (
-          <div
-            key={idx}
-            className="rounded-[2px] bg-zinc-900/90 ring-1 ring-black/10"
-          />
-        ))}
+  // 2. 2x2 grid (logo bottom-center)
+  if (layout === "grid") {
+    return (
+      <div className={cn(frameClasses, "h-44 w-[132px] sm:h-52 sm:w-[154px] gap-1.5 p-2 pb-1.5")}>
+        <div className="grid flex-1 grid-cols-2 grid-rows-2 gap-1.5">
+          {[0, 1, 2, 3].map((idx) => (
+            <div key={idx} className="bg-zinc-100" />
+          ))}
+        </div>
+        <div className="flex h-5 items-center justify-center">
+          <FrameLogoMark className="size-3" />
+        </div>
       </div>
-      <div className="h-2 flex items-center justify-center">
-        <div className="h-1 w-12 rounded-full bg-zinc-300" />
+    );
+  }
+
+  // 3. 3 horizontal rows (logo top-center)
+  if (layout === "rows3") {
+    return (
+      <div className={cn(frameClasses, "h-44 w-[132px] sm:h-52 sm:w-[154px] gap-1.5 p-2 pt-1.5")}>
+        <div className="flex h-5 items-center justify-center">
+          <FrameLogoMark className="size-3" />
+        </div>
+        <div className="flex flex-1 flex-col gap-1.5">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="flex-1 bg-zinc-100" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // 4. 2 staggered diagonal cuts (logo bottom-left)
+  if (layout === "diagonal2") {
+    return (
+      <div className={cn(frameClasses, "h-44 w-[132px] sm:h-52 sm:w-[154px] p-2.5")}>
+        <div className="grid flex-1 grid-cols-2 grid-rows-2 gap-2">
+          <div className="bg-zinc-100" />
+          <div />
+          <div className="flex items-center justify-center">
+            <FrameLogoMark className="size-4 sm:size-5" />
+          </div>
+          <div className="bg-zinc-100" />
+        </div>
+      </div>
+    );
+  }
+
+  // 5. 3x3 grid (logo bottom-right)
+  if (layout === "grid3x3") {
+    return (
+      <div className={cn(frameClasses, "h-44 w-[132px] sm:h-52 sm:w-[154px] gap-1.5 p-2 pb-1.5")}>
+        <div className="grid flex-1 grid-cols-3 grid-rows-3 gap-1">
+          {Array.from({ length: 9 }).map((_, idx) => (
+            <div key={idx} className="bg-zinc-100" />
+          ))}
+        </div>
+        <div className="flex h-5 items-center justify-end pr-0.5">
+          <FrameLogoMark className="size-3" />
+        </div>
+      </div>
+    );
+  }
+
+  // 6. 1+3 hero (logo top-center)
+  return (
+    <div className={cn(frameClasses, "h-44 w-[132px] sm:h-52 sm:w-[154px] gap-1.5 p-2 pt-1.5")}>
+      <div className="flex h-5 items-center justify-center">
+        <FrameLogoMark className="size-4" />
+      </div>
+      <div className="flex flex-1 flex-col gap-1.5">
+        <div className="flex-[2.2] bg-zinc-100" />
+        <div className="grid flex-1 grid-cols-3 gap-1">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="bg-zinc-100" />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -67,90 +141,47 @@ function LayoutSchematic({ layout }: { layout: LayoutType }) {
 
 export function LayoutSelectScreen({
   selectedLayout,
-  onSelect,
-  onBackToIntro,
+  onSelectChange,
+  onStartShooting,
 }: LayoutSelectScreenProps) {
   return (
     <div className="min-h-dvh bg-[#050507] text-zinc-100 flex flex-col">
-      {/* Minimal top bar */}
-      <header className="w-full px-4 py-4 sm:px-6">
-        <div className="mx-auto flex max-w-4xl items-center justify-between">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onBackToIntro}
-            className="rounded-full text-zinc-400 hover:bg-white/10 hover:text-white gap-1.5"
-          >
-            <ArrowLeft className="size-4" />
-            입구로
-          </Button>
-          <span className="text-xs font-medium tracking-widest uppercase text-zinc-500">
-            Step 1 · Layout
-          </span>
-        </div>
-      </header>
-
-      {/* Centered layout selector cards */}
-      <main className="flex flex-1 flex-col items-center justify-center px-4 pb-12 pt-2 sm:px-6">
-        <div className="w-full max-w-4xl space-y-8">
-          <div className="space-y-2.5 text-center">
-            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white">
-              촬영 레이아웃을 선택해 주세요
-            </h1>
-            <p className="text-sm sm:text-base text-zinc-400">
-              원하는 프레임 모양을 누르면 바로 촬영 화면으로 이동합니다.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5">
+      <main className="flex flex-1 flex-col items-center justify-center px-4 py-8 sm:px-6">
+        <div className="flex w-full max-w-3xl flex-col items-center gap-8 sm:gap-10">
+          {/* 2x3 grid of 6 frame cutouts */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 items-center justify-items-center gap-5 sm:gap-8 w-full">
             {LAYOUT_OPTIONS.map((option) => {
-              const isSelected = selectedLayout === option.id;
+              const active = selectedLayout === option.id;
               return (
                 <button
                   key={option.id}
                   type="button"
-                  onClick={() => onSelect(option.id)}
+                  onClick={() => onSelectChange(option.id)}
+                  aria-label={`${option.shortLabel} 선택`}
+                  aria-pressed={active}
                   className={cn(
-                    "group flex flex-col items-center justify-between gap-5 rounded-3xl border p-6 text-center transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
-                    isSelected
-                      ? "border-white/70 bg-zinc-900 shadow-[0_0_40px_rgba(255,255,255,0.12)]"
-                      : "border-white/12 bg-zinc-950/90 hover:border-white/40 hover:bg-zinc-900/90 hover:-translate-y-1"
+                    "group relative flex items-center justify-center rounded-xl p-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
+                    active && "ring-2 ring-white/85 ring-offset-4 ring-offset-[#050507]"
                   )}
                 >
-                  {/* Visual frame preview schematic */}
-                  <div className="flex h-40 w-full items-center justify-center rounded-2xl bg-[#0d0d11] ring-1 ring-white/5 transition-transform duration-200 group-hover:scale-[1.03]">
-                    <LayoutSchematic layout={option.id} />
-                  </div>
-
-                  {/* Text info */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-center gap-2">
-                      <h2 className="text-base sm:text-lg font-bold text-white">
-                        {option.label}
-                      </h2>
-                    </div>
-                    <p className="text-xs leading-relaxed text-zinc-400">
-                      {option.description}
-                    </p>
-                  </div>
-
-                  {/* CTA badge */}
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-zinc-950 transition-transform group-hover:scale-105">
-                    {option.cutCount}컷으로 촬영하기
-                    <ArrowRight className="size-3.5" />
-                  </div>
+                  <MinimalFrameCutout layout={option.id} active={active} />
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center justify-center gap-2 text-xs text-zinc-500">
-            <ShieldCheck className="size-4 text-emerald-400/90 shrink-0" />
-            <span>모든 촬영과 합성은 기기에서만 처리되며 사진은 외부로 전송되지 않습니다.</span>
-          </div>
+          <Button
+            type="button"
+            size="lg"
+            onClick={onStartShooting}
+            className="h-12 min-w-[180px] rounded-full bg-white text-zinc-950 hover:bg-zinc-200 text-sm font-bold tracking-wide shadow-[0_0_28px_rgba(255,255,255,0.2)] transition-transform hover:scale-105"
+          >
+            촬영하기
+          </Button>
         </div>
       </main>
+
+      <FooterCredit />
     </div>
   );
 }

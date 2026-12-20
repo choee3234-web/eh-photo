@@ -1,4 +1,4 @@
-export type LayoutType = "strip" | "grid" | "grid3x3";
+export type LayoutType = "strip" | "grid" | "rows3" | "diagonal2" | "grid3x3" | "hero3";
 
 export type FrameColorId = "black" | "white" | "pink" | "sky" | "butter";
 
@@ -11,7 +11,39 @@ export type DefaultBackdropId =
 
 export type BackdropId = DefaultBackdropId | "custom";
 
-export type FilterId = "original" | "bw" | "warm" | "bright";
+export type FilterId = "original" | "warm" | "cool";
+
+export interface PhotoAdjustments {
+  brightness: number; // -50 .. +50
+  contrast: number;   // -50 .. +50
+  saturate: number;   // -50 .. +50
+  warmth: number;     // -50 .. +50
+}
+
+export const DEFAULT_PHOTO_ADJUSTMENTS: PhotoAdjustments = {
+  brightness: 0,
+  contrast: 0,
+  saturate: 0,
+  warmth: 0,
+};
+
+export type CaptionFontId = "sans" | "serif" | "script" | "mono" | "rounded";
+
+export type CaptionColorId = "auto" | "white" | "black" | "rose" | "gold" | "sky" | "mint" | "custom";
+
+export interface CaptionFontConfig {
+  id: CaptionFontId;
+  label: string;
+  fontFamily: string;
+  previewClass: string;
+}
+
+export interface CaptionColorConfig {
+  id: CaptionColorId;
+  label: string;
+  color: string | null;
+  swatch: string;
+}
 
 export type TimerSeconds = 3 | 5;
 
@@ -44,16 +76,19 @@ export interface FrameColorConfig {
 export interface FilterConfig {
   id: FilterId;
   label: string;
-  description: string;
   cssFilter: string;
   swatchGradient: string;
 }
 
 export interface CapturedPhoto {
-  /** Mirror-applied raw image data URL (without filter, so filter/B&W toggles apply cleanly). */
+  /** Mirror-applied raw image data URL with the shot filter baked in or paired below. */
   rawDataUrl: string;
+  /** The filter selected at capture time (cannot be switched after shooting). */
+  filterId: FilterId;
   /** Timestamp when this shot was taken. */
   takenAt: number;
+  /** Optional per-cut framing (zoom + pan). Travels with the photo on swap. */
+  framing?: PhotoFraming;
 }
 
 export interface LayoutConfig {
@@ -86,6 +121,24 @@ export const LAYOUT_OPTIONS: LayoutConfig[] = [
     rows: 2,
   },
   {
+    id: "rows3",
+    label: "가로 3단 프레임",
+    shortLabel: "3단 와이드",
+    description: "시원한 가로 3컷 프레임 (총 3컷)",
+    cutCount: 3,
+    cols: 1,
+    rows: 3,
+  },
+  {
+    id: "diagonal2",
+    label: "2컷 대각선 프레임",
+    shortLabel: "2컷 대각선",
+    description: "여백과 균형이 돋보이는 2컷 프레임 (총 2컷)",
+    cutCount: 2,
+    cols: 2,
+    rows: 2,
+  },
+  {
     id: "grid3x3",
     label: "3×3 바둑판형",
     shortLabel: "3×3 그리드",
@@ -93,6 +146,15 @@ export const LAYOUT_OPTIONS: LayoutConfig[] = [
     cutCount: 9,
     cols: 3,
     rows: 3,
+  },
+  {
+    id: "hero3",
+    label: "1+3 히어로 프레임",
+    shortLabel: "1+3 히어로",
+    description: "메인 1컷과 하단 3컷 포인트 프레임 (총 4컷)",
+    cutCount: 4,
+    cols: 3,
+    rows: 2,
   },
 ];
 
@@ -242,33 +304,79 @@ export const FRAME_COLORS: FrameColorConfig[] = [
 export const FILTERS: FilterConfig[] = [
   {
     id: "original",
-    label: "원본",
-    description: "자연스러운 기본 색감",
+    label: "Original",
     cssFilter: "none",
-    swatchGradient: "linear-gradient(135deg, #f3e7d9 0%, #d8c8b8 100%)",
-  },
-  {
-    id: "bw",
-    label: "흑백",
-    description: "선명한 고대비 모노톤",
-    cssFilter: "grayscale(1) contrast(1.38) brightness(1.04)",
-    swatchGradient: "linear-gradient(135deg, #f4f4f5 0%, #18181b 100%)",
+    swatchGradient: "linear-gradient(135deg, #f3ede6 0%, #c8beb3 100%)",
   },
   {
     id: "warm",
-    label: "따뜻한 필름",
-    description: "노을빛 아날로그 무드",
-    cssFilter: "sepia(0.28) saturate(1.16) contrast(1.06) brightness(1.03)",
-    swatchGradient: "linear-gradient(135deg, #f9d8a7 0%, #c98657 100%)",
+    label: "Warm",
+    cssFilter: "sepia(0.28) saturate(1.18) contrast(1.06) brightness(1.04)",
+    swatchGradient: "linear-gradient(135deg, #fae0b4 0%, #cb8552 100%)",
   },
   {
-    id: "bright",
-    label: "맑고 밝은 톤",
-    description: "화사하고 투명한 뽀샤시",
-    cssFilter: "brightness(1.12) contrast(0.95) saturate(1.08)",
-    swatchGradient: "linear-gradient(135deg, #ffffff 0%, #f9dce6 100%)",
+    id: "cool",
+    label: "Cool",
+    cssFilter: "saturate(0.92) contrast(1.08) brightness(1.05) hue-rotate(8deg)",
+    swatchGradient: "linear-gradient(135deg, #e0f2fe 0%, #6495c9 100%)",
   },
 ];
+
+export const BW_CSS_FILTER = "grayscale(1) contrast(1.12) brightness(1.10)";
+
+export const BRAND_LOGO_URL = "/images/biiou-logo.png";
+
+export const CAPTION_FONTS: CaptionFontConfig[] = [
+  {
+    id: "sans",
+    label: "고딕",
+    fontFamily:
+      '"Pretendard Variable", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", ui-sans-serif, system-ui, sans-serif',
+    previewClass: "font-sans",
+  },
+  {
+    id: "serif",
+    label: "명조",
+    fontFamily: '"Noto Serif KR", "Batang", "Nanum Myeongjo", Georgia, serif',
+    previewClass: "font-serif",
+  },
+  {
+    id: "script",
+    label: "필기체",
+    fontFamily: '"Great Vibes", "Brush Script MT", "Apple Chancery", cursive',
+    previewClass: "font-script",
+  },
+  {
+    id: "mono",
+    label: "모노",
+    fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    previewClass: "font-mono",
+  },
+  {
+    id: "rounded",
+    label: "둥근체",
+    fontFamily: '"Jua", "Apple SD Gothic Neo", "Malgun Gothic", ui-rounded, sans-serif',
+    previewClass: "font-sans tracking-wide",
+  },
+];
+
+export const CAPTION_COLORS: CaptionColorConfig[] = [
+  { id: "auto", label: "자동", color: null, swatch: "linear-gradient(135deg, #ffffff 50%, #18181b 50%)" },
+  { id: "white", label: "화이트", color: "#ffffff", swatch: "#ffffff" },
+  { id: "black", label: "블랙", color: "#111111", swatch: "#111111" },
+  { id: "rose", label: "로즈", color: "#fda4af", swatch: "#fda4af" },
+  { id: "gold", label: "골드", color: "#fde68a", swatch: "#fde68a" },
+  { id: "sky", label: "스카이", color: "#93c5fd", swatch: "#93c5fd" },
+  { id: "mint", label: "민트", color: "#6ee7b7", swatch: "#6ee7b7" },
+];
+
+export function getCaptionFont(id: CaptionFontId): CaptionFontConfig {
+  return CAPTION_FONTS.find((f) => f.id === id) ?? CAPTION_FONTS[0];
+}
+
+export function getCaptionColor(id: CaptionColorId): CaptionColorConfig {
+  return CAPTION_COLORS.find((c) => c.id === id) ?? CAPTION_COLORS[0];
+}
 
 export const REST_SECONDS = 2;
 export const MAX_CAPTION_LENGTH = 20;
@@ -331,4 +439,73 @@ export function computeCoverCrop(
   const sh = sourceWidth / targetAspect;
   const sy = (sourceHeight - sh) / 2;
   return { sx: 0, sy, sw: sourceWidth, sh };
+}
+
+
+/**
+ * Per-cut framing. Resolution-independent:
+ * - scale: 1 = default cover fit, up to MAX_FRAMING_SCALE
+ * - offsetX / offsetY: photo translation as a fraction of the cut's width / height
+ *   (positive = photo moves right / down).
+ */
+export interface PhotoFraming {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export const DEFAULT_FRAMING: PhotoFraming = { scale: 1, offsetX: 0, offsetY: 0 };
+export const MIN_FRAMING_SCALE = 1;
+export const MAX_FRAMING_SCALE = 3;
+
+export function isDefaultFraming(f?: PhotoFraming | null): boolean {
+  return !f || (f.scale === 1 && f.offsetX === 0 && f.offsetY === 0);
+}
+
+/** Clamps scale and offsets so the photo always fully covers the cut (no empty margins). */
+export function clampFraming(
+  framing: PhotoFraming | undefined | null,
+  sourceAspect: number,
+  slotAspect: number
+): PhotoFraming {
+  const scale = Math.min(
+    MAX_FRAMING_SCALE,
+    Math.max(MIN_FRAMING_SCALE, Number.isFinite(framing?.scale) ? (framing?.scale as number) : 1)
+  );
+  if (!(sourceAspect > 0) || !(slotAspect > 0)) return { scale, offsetX: 0, offsetY: 0 };
+  const kx = Math.max(1, sourceAspect / slotAspect);
+  const ky = Math.max(1, slotAspect / sourceAspect);
+  const maxX = Math.max(0, (scale * kx - 1) / 2);
+  const maxY = Math.max(0, (scale * ky - 1) / 2);
+  const ox = Number.isFinite(framing?.offsetX) ? (framing?.offsetX as number) : 0;
+  const oy = Number.isFinite(framing?.offsetY) ? (framing?.offsetY as number) : 0;
+  return {
+    scale,
+    offsetX: Math.min(maxX, Math.max(-maxX, ox)),
+    offsetY: Math.min(maxY, Math.max(-maxY, oy)),
+  };
+}
+
+/** Cover crop adjusted by clamped per-cut framing. Identical math for preview and final PNG. */
+export function computeFramedCrop(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetAspect: number,
+  framing?: PhotoFraming | null
+): CropRect {
+  const base = computeCoverCrop(sourceWidth, sourceHeight, targetAspect);
+  if (isDefaultFraming(framing) || sourceWidth <= 0 || sourceHeight <= 0 || targetAspect <= 0) {
+    return base;
+  }
+  const f = clampFraming(framing, sourceWidth / sourceHeight, targetAspect);
+  const sw = base.sw / f.scale;
+  const sh = base.sh / f.scale;
+  const sx = base.sx + (base.sw - sw) / 2 - f.offsetX * sw;
+  const sy = base.sy + (base.sh - sh) / 2 - f.offsetY * sh;
+  return {
+    sx: Math.min(sourceWidth - sw, Math.max(0, sx)),
+    sy: Math.min(sourceHeight - sh, Math.max(0, sy)),
+    sw,
+    sh,
+  };
 }

@@ -13,11 +13,16 @@ const WELCOME_DURATION_MS = 1450;
 
 export function LensIntro({ onEnter }: LensIntroProps) {
   const [stage, setStage] = React.useState<"locked" | "welcome" | "leaving">("locked");
+  const [showPrompt, setShowPrompt] = React.useState(true);
   const timerRef = React.useRef<number | null>(null);
   const leaveTimerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
+    const promptTimer = window.setTimeout(() => {
+      setShowPrompt(false);
+    }, 2200);
     return () => {
+      window.clearTimeout(promptTimer);
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
     };
@@ -82,8 +87,12 @@ export function LensIntro({ onEnter }: LensIntroProps) {
           {/* Subtle vignette for depth */}
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_58%,rgba(0,0,0,0.55)_100%)]" />
 
-          {/* Minimal unobtrusive entrance prompt at bottom */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 flex justify-center px-4">
+          {/* Minimal unobtrusive entrance prompt at bottom (fades out shortly) */}
+          <div
+            className={`pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 flex justify-center px-4 transition-opacity duration-500 ${
+              showPrompt ? "opacity-100" : "opacity-0"
+            }`}
+          >
             <span className="rounded-full border border-white/20 bg-black/55 px-4 py-1.5 text-xs font-medium tracking-wider text-white/85 backdrop-blur-sm">
               화면을 클릭해 입장하기
             </span>

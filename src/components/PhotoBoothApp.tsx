@@ -5,11 +5,10 @@ import {
   Calendar,
   Camera,
   Check,
+  Contrast,
   Download,
+  Droplet,
   Eraser,
-  Grid2x2,
-  Grid3x3,
-  Image as ImageIcon,
   ImagePlus,
   Lightbulb,
   LightbulbOff,
@@ -17,8 +16,10 @@ import {
   RotateCcw,
   Share2,
   ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
   Square,
+  Sun,
+  Thermometer,
   Timer,
   Trash2,
   Type,
@@ -27,21 +28,41 @@ import {
 import { cn } from "cn";
 
 import { CameraStage, type CameraStageHandle } from "@/components/CameraStage";
+import { FaceEffectsPanel } from "@/components/FaceEffectsPanel";
+import { DEFAULT_FACE_EFFECTS, type FaceEffectsConfig } from "@/lib/face-effects";
+import { CustomColorPalette } from "@/components/CustomColorPalette";
+import { FooterCredit } from "@/components/FooterCredit";
 import { FramePreview } from "@/components/FramePreview";
 import { LayoutSelectScreen } from "@/components/LayoutSelectScreen";
 import { LensIntro } from "@/components/LensIntro";
-import { ShareModal } from "@/components/ShareModal";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { playCountdownBeep, playShutterSound, unlockAudio } from "@/lib/audio";
-import { canvasToBlob, renderCompositeToCanvas } from "@/lib/canvas-renderer";
+import {
+  renderCompositeToBlob,
+  type NormalizedPoint,
+} from "@/lib/canvas-renderer";
 import {
   BACKDROPS,
   type BackdropId,
   type BoothPhase,
+  BRAND_LOGO_URL,
+  CAPTION_COLORS,
+  CAPTION_FONTS,
+  type CaptionColorId,
+  type CaptionFontId,
   type CapturedPhoto,
+  type PhotoFraming,
+  DEFAULT_PHOTO_ADJUSTMENTS,
   FILTERS,
   type FilterId,
   formatDateStamp,
@@ -50,15 +71,14 @@ import {
   type FrameColorId,
   getBackdropConfig,
   getCutCount,
-  getLayoutConfig,
   type LayoutType,
   MAX_CAPTION_LENGTH,
+  type PhotoAdjustments,
   REST_SECONDS,
   type TimerSeconds,
 } from "@/lib/photobooth";
 
-type AppScreen = "intro" | "layout" | "studio";
-type MobileTab = "camera" | "studio";
+type AppScreen = "intro" | "layout" | "capture" | "result";
 
 const emptySubscribe = () => () => {};
 const getClientDateSnapshot = () => formatDateStamp(new Date());
@@ -74,28 +94,24 @@ export function PhotoBoothApp() {
   const runIdRef = React.useRef<number>(0);
   const soundEnabledRef = React.useRef<boolean>(true);
   const toastTimerRef = React.useRef<number | null>(null);
-  const shareUrlRef = React.useRef<string | null>(null);
-  const lastColorFilterRef = React.useRef<FilterId>("original");
+  const photosRef = React.useRef<(CapturedPhoto | null)[]>([]);
 
-  // Flow: intro (lens -> welcome!) -> layout (1x4 / 2x2 / 3x3 picker) -> studio (shooting + framing)
+  // Separate screens: intro -> layout -> capture -> (auto) result
   const [screen, setScreen] = React.useState<AppScreen>("intro");
 
   // Camera & shooting state
   const [cameraReady, setCameraReady] = React.useState(false);
   const [timerSeconds, setTimerSeconds] = React.useState<TimerSeconds>(3);
-  const [soundEnabled, setSoundEnabled] = React.useState(true);
   const [phase, setPhase] = React.useState<BoothPhase>("idle");
-  const [currentCutIndex, setCurrentCutIndex] = React.useState(0);
-  const [countdown, setCountdown] = React.useState(0);
-  const [restRemaining, setRestRemaining] = React.useState(0);
   const [flashKey, setFlashKey] = React.useState(0);
-  const [retakeTargetIndex, setRetakeTargetIndex] = React.useState<number | null>(null);
+  const [countdown, setCountdown] = React.useState(0);
+  const [pendingRetakeIndex, setPendingRetakeIndex] = React.useState<number | null>(null);
   const [layout, setLayout] = React.useState<LayoutType>("strip");
   const [photos, setPhotos] = React.useState<(CapturedPhoto | null)[]>(() =>
     createEmptySlots(4)
   );
 
-  // Studio backdrop + custom backdrop (max 1) + frame customization state
+  // Backdrop, lighting, and capture filter state
   // Default before selecting any backdrop image: solid black (#000000)
   const [selectedBackdropId, setSelectedBackdropId] = React.useState<BackdropId | null>(null);
   const [customBackdropUrl, setCustomBackdropUrl] = React.useState<string | null>(null);
@@ -103,39 +119,62 @@ export function PhotoBoothApp() {
   const [lightsOn, setLightsOn] = React.useState<boolean>(true);
   const [useBackdropAsFrame, setUseBackdropAsFrame] = React.useState<boolean>(false);
   const [frameColorId, setFrameColorId] = React.useState<FrameColorId>("black");
-  const [filterId, setFilterId] = React.useState<FilterId>("original");
+  const [captureFilterId, setCaptureFilterId] = React.useState<FilterId>("original");
+  const [faceEffects, setFaceEffects] = React.useState<FaceEffectsConfig>(DEFAULT_FACE_EFFECTS);
+
+  // Result-only B&W toggle & intensity (cannot change Original/Warm/Cool after shooting)
+  const [resultMonochrome, setResultMonochrome] = React.useState<boolean>(false);
+  const [resultMonochromeIntensity, setResultMonochromeIntensity] = React.useState<number>(100);
+  const [photoAdjustments, setPhotoAdjustments] = React.useState<PhotoAdjustments>(
+    DEFAULT_PHOTO_ADJUSTMENTS
+  );
+  const [activeAdjustKey, setActiveAdjustKey] = React.useState<keyof PhotoAdjustments | null>(null);
+
   const [caption, setCaption] = React.useState("");
+  const [captionFontId, setCaptionFontId] = React.useState<CaptionFontId>("sans");
+  const [captionColorId, setCaptionColorId] = React.useState<CaptionColorId>("auto");
+  const [customCaptionColor, setCustomCaptionColor] = React.useState<string>("#ff6b81");
+  const [colorPaletteOpen, setColorPaletteOpen] = React.useState<boolean>(false);
   const dateText = React.useSyncExternalStore(
     emptySubscribe,
     getClientDateSnapshot,
     getServerDateSnapshot
   );
-  const [showDate, setShowDate] = React.useState(true);
+  const [showDate, setShowDate] = React.useState(false);
+  const [captionPosition, setCaptionPosition] = React.useState<NormalizedPoint | null>(null);
+  const [datePosition, setDatePosition] = React.useState<NormalizedPoint | null>(null);
+  const [showLogo, setShowLogo] = React.useState<boolean>(true);
+  const [logoColorId, setLogoColorId] = React.useState<CaptionColorId>("auto");
+  const [customLogoColor, setCustomLogoColor] = React.useState<string>("#ffffff");
+  const [logoPaletteOpen, setLogoPaletteOpen] = React.useState<boolean>(false);
 
-  // UI & export state
-  const [mobileTab, setMobileTab] = React.useState<MobileTab>("camera");
+  // Export & toast state
   const [isExporting, setIsExporting] = React.useState(false);
+  const [isSaving, setIsSaving] = React.useState(false);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
-  const [shareModalOpen, setShareModalOpen] = React.useState(false);
-  const [shareImageUrl, setShareImageUrl] = React.useState<string | null>(null);
-  const [shareImageBlob, setShareImageBlob] = React.useState<Blob | null>(null);
-  const [shareFilename, setShareFilename] = React.useState("photobooth.png");
+  const [retakeConfirmOpen, setRetakeConfirmOpen] = React.useState(false);
 
   const totalCuts = getCutCount(layout);
-  const layoutConfig = getLayoutConfig(layout);
+
+  // Keep latest capture filter in ref for async sequence loops
+  const captureFilterRef = React.useRef<FilterId>(captureFilterId);
+  React.useEffect(() => {
+    captureFilterRef.current = captureFilterId;
+  }, [captureFilterId]);
 
   React.useEffect(() => {
-    soundEnabledRef.current = soundEnabled;
-  }, [soundEnabled]);
+    photosRef.current = photos;
+  }, [photos]);
+
+  React.useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [screen]);
 
   React.useEffect(() => {
     return () => {
       runIdRef.current += 1;
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
-      }
-      if (shareUrlRef.current) {
-        URL.revokeObjectURL(shareUrlRef.current);
       }
     };
   }, []);
@@ -148,7 +187,7 @@ export function PhotoBoothApp() {
     toastTimerRef.current = window.setTimeout(() => {
       setToastMessage(null);
       toastTimerRef.current = null;
-    }, 2600);
+    }, 2800);
   }, []);
 
   const waitMs = React.useCallback((ms: number, runId: number): Promise<boolean> => {
@@ -183,20 +222,6 @@ export function PhotoBoothApp() {
     [waitMs]
   );
 
-  const runRest = React.useCallback(
-    async (seconds: number, runId: number): Promise<boolean> => {
-      for (let remain = seconds; remain >= 1; remain--) {
-        if (runIdRef.current !== runId) return false;
-        setRestRemaining(remain);
-        const ok = await waitMs(1000, runId);
-        if (!ok) return false;
-      }
-      setRestRemaining(0);
-      return true;
-    },
-    [waitMs]
-  );
-
   const captureIntoSlot = React.useCallback(
     (slotIndex: number): boolean => {
       const dataUrl = cameraRef.current?.captureRawFrame() ?? null;
@@ -205,9 +230,14 @@ export function PhotoBoothApp() {
         return false;
       }
       triggerShutterEffects();
+      const lockedFilter = captureFilterRef.current;
       setPhotos((prev) => {
         const next = [...prev];
-        next[slotIndex] = { rawDataUrl: dataUrl, takenAt: Date.now() };
+        next[slotIndex] = {
+          rawDataUrl: dataUrl,
+          filterId: lockedFilter,
+          takenAt: Date.now(),
+        };
         return next;
       });
       return true;
@@ -219,61 +249,33 @@ export function PhotoBoothApp() {
     runIdRef.current += 1;
     setPhase("idle");
     setCountdown(0);
-    setRestRemaining(0);
-    setRetakeTargetIndex(null);
+    setPendingRetakeIndex(null);
   }, []);
 
-  const applyLayoutChange = (nextLayout: LayoutType, enterStudio = false) => {
-    const nextCount = getCutCount(nextLayout);
+  const handleGoHome = () => {
     cancelSequence();
-    setLayout(nextLayout);
-    setPhotos((prev) => {
-      const next = createEmptySlots(nextCount);
-      for (let i = 0; i < Math.min(prev.length, nextCount); i++) {
-        next[i] = prev[i];
-      }
-      return next;
-    });
-    if (enterStudio) {
-      setMobileTab("camera");
-      setScreen("studio");
-    } else {
-      showToast(`${getLayoutConfig(nextLayout).label}으로 변경했어요.`);
-    }
+    setResultMonochrome(false);
+    setPhotos(createEmptySlots(totalCuts));
+    setScreen("intro");
   };
 
-  const handleSelectFilter = (nextFilter: FilterId) => {
-    if (nextFilter !== "bw") {
-      lastColorFilterRef.current = nextFilter;
-    }
-    setFilterId(nextFilter);
-  };
-
-  const handleToggleResultBw = () => {
-    if (filterId === "bw") {
-      const restore = lastColorFilterRef.current === "bw" ? "original" : lastColorFilterRef.current;
-      setFilterId(restore);
-      showToast("컬러 모드로 전환했어요.");
-    } else {
-      lastColorFilterRef.current = filterId;
-      setFilterId("bw");
-      showToast("흑백 모드로 전환했어요. 이대로 저장할 수 있어요.");
-    }
+  const handleStartFromLayout = () => {
+    const count = getCutCount(layout);
+    cancelSequence();
+    setResultMonochrome(false);
+    setPhotos(createEmptySlots(count));
+    setScreen("capture");
   };
 
   const handleSelectBackdrop = (id: BackdropId) => {
     if (id === "custom" && !customBackdropUrl) return;
     setSelectedBackdropId(id);
     setUseBackdropAsFrame(true);
-    const chosen = getBackdropConfig(id, customBackdropUrl);
-    if (chosen) {
-      showToast(`촬영 배경을 '${chosen.label}'(으)로 변경했어요.`);
-    }
   };
 
   const handleTriggerCustomBackdropUpload = () => {
     if (customBackdropUrl) {
-      showToast("사용자 배경은 1개만 추가할 수 있어요. 삭제 후 다시 업로드해 주세요.");
+      showToast("삭제 후 다시 업로드해 주세요.");
       return;
     }
     customBgInputRef.current?.click();
@@ -285,12 +287,12 @@ export function PhotoBoothApp() {
     if (!file) return;
 
     if (customBackdropUrl) {
-      showToast("기존 사용자 배경을 삭제한 뒤 다시 업로드해 주세요.");
+      showToast("삭제 후 다시 업로드해 주세요.");
       return;
     }
 
     if (!file.type.startsWith("image/")) {
-      showToast("이미지 파일만 배경으로 추가할 수 있어요.");
+      showToast("이미지 파일만 선택할 수 있어요.");
       return;
     }
 
@@ -300,10 +302,6 @@ export function PhotoBoothApp() {
       setCustomBackdropUrl(reader.result);
       setSelectedBackdropId("custom");
       setUseBackdropAsFrame(true);
-      showToast("내 배경을 추가했어요! 삭제 후 다른 사진으로 바꿀 수 있어요.");
-    };
-    reader.onerror = () => {
-      showToast("배경 이미지를 불러오지 못했어요. 다시 시도해 주세요.");
     };
     reader.readAsDataURL(file);
   };
@@ -314,7 +312,6 @@ export function PhotoBoothApp() {
       setSelectedBackdropId(null);
       setUseBackdropAsFrame(false);
     }
-    showToast("사용자 배경을 삭제했어요. 새 배경을 업로드할 수 있어요.");
   };
 
   const handleSelectBaseTheme = (theme: "black" | "white") => {
@@ -322,11 +319,6 @@ export function PhotoBoothApp() {
     setBaseScreenTheme(theme);
     setFrameColorId(theme);
     setUseBackdropAsFrame(false);
-    showToast(
-      theme === "black"
-        ? "촬영 배경을 기본 블랙으로 변경했어요."
-        : "촬영 배경을 기본 화이트로 변경했어요."
-    );
   };
 
   const handleSelectFrameColor = (id: FrameColorId) => {
@@ -344,14 +336,13 @@ export function PhotoBoothApp() {
 
     const runId = ++runIdRef.current;
     const count = getCutCount(layout);
-    setMobileTab("camera");
-    setRetakeTargetIndex(null);
+    setResultMonochrome(false);
+    setPendingRetakeIndex(null);
     setPhotos(createEmptySlots(count));
 
     for (let idx = 0; idx < count; idx++) {
       if (runIdRef.current !== runId) return;
 
-      setCurrentCutIndex(idx);
       setPhase("countdown");
       const countdownOk = await runCountdown(timerSeconds, runId);
       if (!countdownOk) return;
@@ -363,104 +354,149 @@ export function PhotoBoothApp() {
       }
 
       if (idx < count - 1) {
-        setCurrentCutIndex(idx + 1);
         setPhase("rest");
-        const restOk = await runRest(REST_SECONDS, runId);
+        const restOk = await waitMs(REST_SECONDS * 1000, runId);
         if (!restOk) return;
       } else {
-        const doneOk = await waitMs(480, runId);
+        const doneOk = await waitMs(560, runId);
         if (!doneOk) return;
       }
     }
 
+    // Automatically navigate to the dedicated result screen after all cuts are done
     setPhase("idle");
     setCountdown(0);
-    setRestRemaining(0);
-    setMobileTab("studio");
-    showToast(`${count}컷 촬영이 완료되었어요! 흑백 전환이나 문구를 꾸며 저장해 보세요.`);
+    setScreen("result");
   };
 
-  const handleRetakeCut = async (slotIndex: number) => {
+  // Run single-cut retake automatically after returning to the capture screen
+  const handleRequestRetake = (slotIndex: number) => {
     if (phase !== "idle") return;
-    if (!cameraReady) {
-      showToast("카메라가 연결되지 않았어요. 먼저 카메라 권한을 확인해 주세요.");
-      setMobileTab("camera");
+    setPendingRetakeIndex(slotIndex);
+    setScreen("capture");
+  };
+
+  React.useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [screen]);
+
+  React.useEffect(() => {
+    if (screen !== "capture" || pendingRetakeIndex === null || !cameraReady || phase !== "idle") {
       return;
     }
 
-    unlockAudio();
+    const slotIndex = pendingRetakeIndex;
     const runId = ++runIdRef.current;
 
-    setMobileTab("camera");
-    setRetakeTargetIndex(slotIndex);
-    setCurrentCutIndex(slotIndex);
-    setPhase("retake-countdown");
+    const runSingleRetake = async () => {
+      unlockAudio();
+      setPhase("retake-countdown");
+      const countdownOk = await runCountdown(timerSeconds, runId);
+      if (!countdownOk) return;
 
-    const countdownOk = await runCountdown(timerSeconds, runId);
-    if (!countdownOk) return;
+      const captured = captureIntoSlot(slotIndex);
+      if (!captured) {
+        cancelSequence();
+        return;
+      }
 
-    const captured = captureIntoSlot(slotIndex);
-    if (!captured) {
-      cancelSequence();
-      return;
-    }
+      const doneOk = await waitMs(560, runId);
+      if (!doneOk) return;
 
-    const doneOk = await waitMs(480, runId);
-    if (!doneOk) return;
+      setPhase("idle");
+      setCountdown(0);
+      setPendingRetakeIndex(null);
+      setScreen("result");
+    };
 
-    setPhase("idle");
-    setCountdown(0);
-    setRetakeTargetIndex(null);
-    setMobileTab("studio");
-    showToast(`${slotIndex + 1}번 컷을 새로 촬영했어요!`);
+    void runSingleRetake();
+  }, [
+    screen,
+    pendingRetakeIndex,
+    cameraReady,
+    phase,
+    timerSeconds,
+    runCountdown,
+    captureIntoSlot,
+    cancelSequence,
+    waitMs,
+  ]);
+
+  const handleSwapCuts = (fromIndex: number, toIndex: number) => {
+    setPhotos((prev) => {
+      const next = [...prev];
+      const temp = next[fromIndex];
+      next[fromIndex] = next[toIndex];
+      next[toIndex] = temp;
+      return next;
+    });
   };
 
-  const handleResetAll = () => {
+  const handleChangeCutFraming = (index: number, framing: PhotoFraming | null) => {
+    setPhotos((prev) => {
+      const target = prev[index];
+      if (!target) return prev;
+      const next = [...prev];
+      next[index] = framing ? { ...target, framing } : { ...target, framing: undefined };
+      return next;
+    });
+  };
+
+  const handleRetakeAll = () => {
     cancelSequence();
+    setResultMonochrome(false);
     setPhotos(createEmptySlots(totalCuts));
-    setMobileTab("camera");
-    showToast("촬영한 사진을 모두 초기화했어요.");
+    setScreen("capture");
   };
 
   const handleUploadFallbackPhoto = (dataUrl: string) => {
-    setPhotos((prev) => {
-      const next = [...prev];
-      const emptyIdx = next.findIndex((item) => item === null);
-      const targetIdx = emptyIdx !== -1 ? emptyIdx : 0;
-      next[targetIdx] = { rawDataUrl: dataUrl, takenAt: Date.now() };
-      return next;
-    });
-    showToast("사진을 프레임에 추가했어요.");
+    const lockedFilter = captureFilterRef.current;
+    const next = [...photosRef.current];
+    const emptyIdx = next.findIndex((item) => item === null);
+    const targetIdx = emptyIdx !== -1 ? emptyIdx : 0;
+    next[targetIdx] = { rawDataUrl: dataUrl, filterId: lockedFilter, takenAt: Date.now() };
+    photosRef.current = next;
+    setPhotos(next);
+
+    if (next.every((item) => item !== null)) {
+      setPhase("idle");
+      setCountdown(0);
+      setPendingRetakeIndex(null);
+      setScreen("result");
+    }
   };
 
   const activeFrameBackdropId = useBackdropAsFrame ? selectedBackdropId : null;
   const activeBackdrop = selectedBackdropId
     ? getBackdropConfig(selectedBackdropId, customBackdropUrl)
     : null;
-  const isLightScreenBg = activeBackdrop ? activeBackdrop.isLight : baseScreenTheme === "white";
-  const currentBgLabel = activeBackdrop
-    ? activeBackdrop.label
-    : baseScreenTheme === "white"
-      ? "화이트 (기본)"
-      : "블랙 (기본)";
 
   const buildCompositeExport = React.useCallback(async (): Promise<{
     blob: Blob;
     filename: string;
   }> => {
-    const offscreen = document.createElement("canvas");
-    await renderCompositeToCanvas(offscreen, {
+    const { blob } = await renderCompositeToBlob({
       photos,
       layout,
       frameColorId,
       frameBackdropId: activeFrameBackdropId,
       customBackdropUrl,
-      filterId,
+      filterId: captureFilterId,
+      monochrome: resultMonochrome,
+      monochromeIntensity: resultMonochromeIntensity,
+      adjustments: photoAdjustments,
       caption,
+      captionFontId,
+      captionColorId,
+      customCaptionColor,
       dateText,
       showDate,
+      showLogo,
+      logoColorId,
+      customLogoColor,
+      captionPosition,
+      datePosition,
     });
-    const blob = await canvasToBlob(offscreen);
     const filename = `photobooth-${formatFileTimestamp(new Date())}.png`;
     return { blob, filename };
   }, [
@@ -469,10 +505,21 @@ export function PhotoBoothApp() {
     frameColorId,
     activeFrameBackdropId,
     customBackdropUrl,
-    filterId,
+    captureFilterId,
+    resultMonochrome,
+    resultMonochromeIntensity,
+    photoAdjustments,
     caption,
+    captionFontId,
+    captionColorId,
+    customCaptionColor,
     dateText,
     showDate,
+    showLogo,
+    logoColorId,
+    customLogoColor,
+    captionPosition,
+    datePosition,
   ]);
 
   const triggerBlobDownload = (blob: Blob, filename: string) => {
@@ -489,91 +536,427 @@ export function PhotoBoothApp() {
   const handleSaveImage = async () => {
     if (isExporting) return;
     setIsExporting(true);
+    setIsSaving(true);
+    showToast("이미지 저장 중...");
     try {
       const { blob, filename } = await buildCompositeExport();
       triggerBlobDownload(blob, filename);
-      showToast("고해상도 PNG 이미지를 저장했어요!");
+      showToast("저장 완료!");
     } catch {
-      showToast("이미지 저장 중 오류가 발생했어요. 다시 시도해 주세요.");
+      showToast("이미지 저장에 실패했어요.");
     } finally {
+      setIsSaving(false);
       setIsExporting(false);
     }
   };
 
-  const openFallbackShareModal = (blob: Blob, filename: string) => {
-    if (shareUrlRef.current) {
-      URL.revokeObjectURL(shareUrlRef.current);
-    }
-    const url = URL.createObjectURL(blob);
-    shareUrlRef.current = url;
-    setShareImageBlob(blob);
-    setShareImageUrl(url);
-    setShareFilename(filename);
-    setShareModalOpen(true);
-  };
-
   const handleShareImage = async () => {
     if (isExporting) return;
+
+    const unsupportedMessage = "공유가 지원되지 않습니다. 이미지를 저장한 뒤 공유해주세요.";
+    if (typeof navigator === "undefined" || typeof navigator.share !== "function") {
+      showToast(unsupportedMessage);
+      return;
+    }
+
     setIsExporting(true);
     try {
       const { blob, filename } = await buildCompositeExport();
       const file = new File([blob], filename, { type: "image/png" });
 
       const canNativeShare =
-        typeof navigator !== "undefined" &&
-        typeof navigator.share === "function" &&
-        typeof navigator.canShare === "function" &&
-        navigator.canShare({ files: [file] });
+        typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
 
-      if (canNativeShare) {
-        try {
-          await navigator.share({
-            files: [file],
-            title: "네컷 스튜디오",
-            text: caption.trim() || "오늘 찍은 포토부스 사진이에요!",
-          });
-          showToast("공유가 완료되었어요!");
-          return;
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") {
-            return;
-          }
-        }
+      if (!canNativeShare) {
+        showToast(unsupportedMessage);
+        return;
       }
 
-      openFallbackShareModal(blob, filename);
+      try {
+        await navigator.share({
+          files: [file],
+          title: "네컷 스튜디오",
+          text: caption.trim() || "Merry Christmas!",
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        showToast(unsupportedMessage);
+      }
     } catch {
-      showToast("공유 이미지를 준비하는 중 오류가 발생했어요.");
+      showToast(unsupportedMessage);
     } finally {
       setIsExporting(false);
     }
   };
 
   const isBusy = phase !== "idle";
-  const capturedCount = photos.slice(0, totalCuts).filter(Boolean).length;
-  const hasAnyPhoto = capturedCount > 0;
-  const isBwActive = filterId === "bw";
+  const activeSlotIndex = React.useMemo(() => {
+    if (pendingRetakeIndex !== null) return pendingRetakeIndex;
+    const firstEmpty = photos.findIndex((p) => p === null);
+    return firstEmpty !== -1 ? firstEmpty : 0;
+  }, [pendingRetakeIndex, photos]);
 
-  // Step 1: Locked wide-angle lens + Christmas photo-booth -> click -> welcome!
+  // SCREEN 1: Wide-angle lens entrance -> click -> welcome!
   if (screen === "intro") {
     return <LensIntro onEnter={() => setScreen("layout")} />;
   }
 
-  // Step 2: Layout selection screen (1x4 strip, 2x2 grid, 3x3 grid) right after welcome!
+  // SCREEN 2: Clean minimal frame cutout selection + single "촬영하기" button
   if (screen === "layout") {
     return (
       <LayoutSelectScreen
         selectedLayout={layout}
-        onSelect={(chosen) => applyLayoutChange(chosen, true)}
-        onBackToIntro={() => setScreen("intro")}
+        onSelectChange={setLayout}
+        onStartShooting={handleStartFromLayout}
       />
     );
   }
 
-  // Step 3: Black-box shooting studio
+  // Shared ultra-clean header for Capture & Result screens:
+  // Left: transparent cutout logo | Center: biiou-photo | Right: 처음으로
+  const studioHeader = (
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#050507]">
+      <div className="mx-auto grid max-w-6xl grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-3 sm:px-6">
+        <div className="flex items-center min-w-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={BRAND_LOGO_URL}
+            alt="biiou-photo 로고"
+            className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 object-contain brightness-0 invert rotate-[24deg]"
+          />
+        </div>
+
+        <h1 className="font-script text-3xl sm:text-4xl tracking-wide text-white whitespace-nowrap drop-shadow-[0_0_18px_rgba(255,255,255,0.22)]">
+          biiou-photo
+        </h1>
+
+        <div className="flex items-center justify-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={isBusy}
+            onClick={handleGoHome}
+            className="rounded-full text-zinc-300 hover:bg-white/10 hover:text-white text-xs sm:text-sm px-3"
+          >
+            처음으로
+          </Button>
+        </div>
+      </div>
+    </header>
+  );
+
+  const toastBanner = toastMessage ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed top-20 right-4 sm:right-6 z-[60] max-w-[calc(100vw-2rem)] rounded-full border border-white/15 bg-zinc-900/95 px-4 py-2 text-xs font-medium text-white shadow-2xl backdrop-blur-md"
+    >
+      {toastMessage}
+    </div>
+  ) : null;
+
+  // SCREEN 3: Capture screen ONLY (never shows result panel on the same page)
+  if (screen === "capture") {
+    return (
+      <div className="min-h-dvh bg-[#050507] text-zinc-100 flex flex-col">
+        <input
+          ref={customBgInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleCustomBackdropFileChange}
+          className="hidden"
+        />
+
+        {studioHeader}
+
+        <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center gap-5 px-4 py-4 sm:px-6 sm:py-6">
+          {/* Top controls cluster: 5 backdrop circles + custom add/delete + black/white + icon-only light + timer + filter (icon + Original/Warm/Cool) */}
+          <div className="flex w-full flex-col items-center gap-3">
+            {/* Row 1: 5 default backdrop circles + max 1 custom user backdrop */}
+            <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3.5">
+              {BACKDROPS.map((backdrop) => {
+                const active = selectedBackdropId === backdrop.id;
+                return (
+                  <button
+                    key={backdrop.id}
+                    type="button"
+                    onClick={() => handleSelectBackdrop(backdrop.id)}
+                    aria-label={`${backdrop.label} 배경 선택`}
+                    aria-pressed={active}
+                    className={cn(
+                      "relative size-9 sm:size-11 shrink-0 overflow-hidden rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
+                      active
+                        ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#050507]"
+                        : "opacity-85 ring-1 ring-white/30 hover:opacity-100 hover:scale-105"
+                    )}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={backdrop.imageUrl}
+                      alt={backdrop.label}
+                      className="h-full w-full object-cover"
+                    />
+                    {active && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/28">
+                        <Check className="size-4 text-white drop-shadow" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <span className="h-5 w-px bg-white/15 mx-0.5" aria-hidden="true" />
+
+              {customBackdropUrl ? (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectBackdrop("custom")}
+                    aria-label="내 배경 선택"
+                    aria-pressed={selectedBackdropId === "custom"}
+                    className={cn(
+                      "relative size-9 sm:size-11 overflow-hidden rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
+                      selectedBackdropId === "custom"
+                        ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#050507]"
+                        : "opacity-90 ring-1 ring-white/40 hover:opacity-100"
+                    )}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={customBackdropUrl}
+                      alt="사용자 추가 배경"
+                      className="h-full w-full object-cover"
+                    />
+                    {selectedBackdropId === "custom" && (
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/28">
+                        <Check className="size-4 text-white drop-shadow" />
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteCustomBackdrop}
+                    aria-label="사용자 배경 삭제"
+                    className="absolute -top-1 -right-1 flex size-4.5 items-center justify-center rounded-full bg-rose-500 text-white ring-2 ring-[#050507] hover:bg-rose-400"
+                  >
+                    <X className="size-2.5 stroke-[3]" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleTriggerCustomBackdropUpload}
+                  aria-label="배경 추가"
+                  className="flex size-9 sm:size-11 items-center justify-center rounded-full border border-dashed border-white/35 bg-white/5 text-zinc-200 transition-all hover:border-white/70 hover:bg-white/10 hover:text-white"
+                >
+                  <ImagePlus className="size-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Row 2: Base black/white + icon-only light toggle + timer selector + filter icon (Original / Warm / Cool) */}
+            <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5">
+              {/* Base black / white */}
+              <div className="inline-flex items-center gap-0.5 rounded-full border border-white/15 bg-zinc-950 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelectBaseTheme("black")}
+                  aria-label="블랙 배경"
+                  aria-pressed={selectedBackdropId === null && baseScreenTheme === "black"}
+                  className={cn(
+                    "flex size-7 items-center justify-center rounded-full transition-all",
+                    selectedBackdropId === null && baseScreenTheme === "black"
+                      ? "bg-white/20 ring-1 ring-white"
+                      : "hover:bg-white/10"
+                  )}
+                >
+                  <span className="size-3.5 rounded-full bg-black ring-1 ring-zinc-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectBaseTheme("white")}
+                  aria-label="화이트 배경"
+                  aria-pressed={selectedBackdropId === null && baseScreenTheme === "white"}
+                  className={cn(
+                    "flex size-7 items-center justify-center rounded-full transition-all",
+                    selectedBackdropId === null && baseScreenTheme === "white"
+                      ? "bg-white/20 ring-1 ring-white"
+                      : "hover:bg-white/10"
+                  )}
+                >
+                  <span className="size-3.5 rounded-full bg-white ring-1 ring-zinc-300" />
+                </button>
+              </div>
+
+              {/* Icon-only pure white LED light toggle (no text label) */}
+              <button
+                type="button"
+                onClick={() => setLightsOn((prev) => !prev)}
+                aria-label={lightsOn ? "조명 끄기" : "조명 켜기"}
+                aria-pressed={lightsOn}
+                className={cn(
+                  "flex size-8 items-center justify-center rounded-full border transition-all",
+                  lightsOn
+                    ? "border-white bg-white text-zinc-950 shadow-[0_0_16px_rgba(255,255,255,0.3)]"
+                    : "border-white/20 bg-zinc-900 text-zinc-400 hover:text-white"
+                )}
+              >
+                {lightsOn ? (
+                  <Lightbulb className="size-4" />
+                ) : (
+                  <LightbulbOff className="size-4" />
+                )}
+              </button>
+
+              {/* Timer near backdrop controls */}
+              <div className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950 px-1.5 py-0.5">
+                <Timer className="size-3.5 text-zinc-400 ml-1" />
+                {([3, 5] as TimerSeconds[]).map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setTimerSeconds(sec)}
+                    className={cn(
+                      "rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all disabled:opacity-50",
+                      timerSeconds === sec
+                        ? "bg-white text-zinc-950"
+                        : "text-zinc-400 hover:text-white"
+                    )}
+                  >
+                    {sec}s
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Black-box photo booth enclosure: pure-white rounded-rectangle LEDs flanking PiP shooting screen */}
+          <div className="flex w-full items-stretch justify-center gap-2.5 sm:gap-4 md:gap-5">
+            {/* LEFT pure-white LED light */}
+            <div
+              key={`led-left-${lightsOn ? flashKey : "off"}`}
+              aria-hidden="true"
+              className={cn(
+                "relative w-4 sm:w-8 md:w-10 shrink-0 self-stretch my-2 rounded-2xl sm:rounded-[26px] border transition-all duration-300",
+                lightsOn
+                  ? "border-white bg-white ring-2 ring-zinc-600/80"
+                  : "border-zinc-800 bg-zinc-900 ring-1 ring-zinc-800",
+                lightsOn && flashKey > 0 && "strobe-pulse"
+              )}
+              style={
+                lightsOn
+                  ? {
+                      boxShadow:
+                        "0 0 28px 4px rgba(255,255,255,0.55), 0 0 56px 10px rgba(255,255,255,0.2), inset 0 0 14px rgba(255,255,255,0.98)",
+                    }
+                  : undefined
+              }
+            />
+
+            {/* CENTER PiP frame: live camera screen inside selected backdrop / black / white */}
+            <div
+              className={cn(
+                "relative min-w-0 flex-1 overflow-hidden rounded-none p-3.5 sm:p-6 md:p-7 transition-colors duration-300 ring-1",
+                activeBackdrop
+                  ? "ring-white/20"
+                  : baseScreenTheme === "white"
+                    ? "bg-white ring-black/10"
+                    : "bg-black ring-white/15"
+              )}
+              style={
+                activeBackdrop
+                  ? {
+                      backgroundImage: `url(${activeBackdrop.imageUrl})`,
+                      backgroundSize: "cover",
+                      backgroundPosition: "center",
+                    }
+                  : undefined
+              }
+            >
+              <div className="relative z-10">
+                <CameraStage
+                  ref={cameraRef}
+                  filterId="original"
+                  phase={phase}
+                  countdown={countdown}
+                  flashKey={flashKey}
+                  layout={layout}
+                  photos={photos}
+                  activeSlotIndex={activeSlotIndex}
+                  frameBackdropConfig={activeFrameBackdropId ? activeBackdrop : null}
+                  baseScreenTheme={baseScreenTheme}
+                  onReadyChange={setCameraReady}
+                  onUploadPhoto={handleUploadFallbackPhoto}
+                  effects={faceEffects}
+                />
+              </div>
+            </div>
+
+            {/* RIGHT pure-white LED light */}
+            <div
+              key={`led-right-${lightsOn ? flashKey : "off"}`}
+              aria-hidden="true"
+              className={cn(
+                "relative w-4 sm:w-8 md:w-10 shrink-0 self-stretch my-2 rounded-2xl sm:rounded-[26px] border transition-all duration-300",
+                lightsOn
+                  ? "border-white bg-white ring-2 ring-zinc-600/80"
+                  : "border-zinc-800 bg-zinc-900 ring-1 ring-zinc-800",
+                lightsOn && flashKey > 0 && "strobe-pulse"
+              )}
+              style={
+                lightsOn
+                  ? {
+                      boxShadow:
+                        "0 0 28px 4px rgba(255,255,255,0.55), 0 0 56px 10px rgba(255,255,255,0.2), inset 0 0 14px rgba(255,255,255,0.98)",
+                    }
+                  : undefined
+              }
+            />
+          </div>
+
+          <FaceEffectsPanel value={faceEffects} onChange={setFaceEffects} />
+
+          {/* Centered circular shutter icon button ONLY (no text) */}
+          <div className="flex items-center justify-center pt-1">
+            {isBusy ? (
+              <button
+                type="button"
+                onClick={cancelSequence}
+                aria-label="촬영 중단"
+                className="flex size-16 sm:size-18 items-center justify-center rounded-full border-4 border-white/80 bg-rose-500 text-white shadow-[0_0_28px_rgba(244,63,94,0.45)] transition-transform hover:scale-105 active:scale-95"
+              >
+                <Square className="size-6 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!cameraReady}
+                onClick={handleStartSequence}
+                aria-label="촬영 시작"
+                className="group flex size-16 sm:size-18 items-center justify-center rounded-full border-4 border-white p-1 shadow-[0_0_30px_rgba(255,255,255,0.28)] transition-all hover:scale-105 active:scale-95 disabled:opacity-40 disabled:hover:scale-100"
+              >
+                <span className="flex h-full w-full items-center justify-center rounded-full bg-white text-zinc-950 transition-colors group-hover:bg-zinc-200">
+                  <Camera className="size-6" />
+                </span>
+              </button>
+            )}
+          </div>
+        </main>
+
+        <FooterCredit />
+
+        {toastBanner}
+      </div>
+    );
+  }
+
+  // SCREEN 4: Dedicated Result Screen (auto-entered after final shot; NO camera, NO filter change)
   return (
-    <div className="min-h-dvh bg-[#050507] text-zinc-100">
-      {/* Shared hidden file input for adding max 1 custom user backdrop */}
+    <div className="min-h-dvh bg-[#050507] text-zinc-100 flex flex-col">
       <input
         ref={customBgInputRef}
         type="file"
@@ -582,842 +965,641 @@ export function PhotoBoothApp() {
         className="hidden"
       />
 
-      {/* Black-box studio header */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#050507]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-white text-zinc-950 shadow-xs">
-              <Camera className="size-4.5" />
+      {studioHeader}
+
+      <main className="mx-auto grid w-full max-w-5xl flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(340px,0.85fr)] lg:items-start">
+        {/* Result composite frame + side B&W button + drag/tap cut swap + per-cut retake */}
+        <Card className="border-white/10 bg-zinc-950/90 text-zinc-100 shadow-lg">
+          <CardContent className="pt-4">
+            <FramePreview
+              photos={photos}
+              layout={layout}
+              frameColorId={frameColorId}
+              frameBackdropId={activeFrameBackdropId}
+              customBackdropUrl={customBackdropUrl}
+              filterId={captureFilterId}
+              monochrome={resultMonochrome}
+              monochromeIntensity={resultMonochromeIntensity}
+              adjustments={photoAdjustments}
+              onToggleMonochrome={() => setResultMonochrome((prev) => !prev)}
+              onChangeMonochromeIntensity={setResultMonochromeIntensity}
+              caption={caption}
+              captionFontId={captionFontId}
+              captionColorId={captionColorId}
+              customCaptionColor={customCaptionColor}
+              dateText={dateText}
+              showDate={showDate}
+              showLogo={showLogo}
+              logoColorId={logoColorId}
+              customLogoColor={customLogoColor}
+              captionPosition={captionPosition}
+              datePosition={datePosition}
+              onChangeCaptionPosition={setCaptionPosition}
+              onChangeDatePosition={setDatePosition}
+              onRetakeCut={handleRequestRetake}
+              onSwapCuts={handleSwapCuts}
+              onChangeCutFraming={handleChangeCutFraming}
+              isBusy={isBusy}
+            />
+          </CardContent>
+        </Card>
+
+        {/* Frame customization (NO filter selector here), date erase, save & share */}
+        <Card className="border-white/10 bg-zinc-950/90 text-zinc-100 shadow-lg">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-sm font-bold text-white">
+              <Palette className="size-4 text-zinc-400" />
+              프레임 꾸미기
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-5">
+            {/* Backdrop image circles + max 1 custom upload/delete */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-zinc-400">배경지</span>
+                {customBackdropUrl ? (
+                  <button
+                    type="button"
+                    onClick={handleDeleteCustomBackdrop}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-400 hover:text-rose-300"
+                  >
+                    <Trash2 className="size-3" />
+                    내 배경 삭제
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleTriggerCustomBackdropUpload}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300 hover:text-white"
+                  >
+                    <ImagePlus className="size-3" />
+                    배경 추가
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5 py-0.5">
+                {BACKDROPS.map((backdrop) => {
+                  const active = useBackdropAsFrame && selectedBackdropId === backdrop.id;
+                  return (
+                    <button
+                      key={backdrop.id}
+                      type="button"
+                      onClick={() => handleSelectBackdrop(backdrop.id)}
+                      aria-label={`${backdrop.label} 배경지 선택`}
+                      className={cn(
+                        "relative size-9 shrink-0 overflow-hidden rounded-full transition-all",
+                        active
+                          ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                          : "opacity-85 ring-1 ring-white/25 hover:opacity-100"
+                      )}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={backdrop.imageUrl}
+                        alt={backdrop.label}
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  );
+                })}
+                {customBackdropUrl && (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectBackdrop("custom")}
+                      aria-label="내 배경 선택"
+                      className={cn(
+                        "relative size-9 shrink-0 overflow-hidden rounded-full transition-all",
+                        useBackdropAsFrame && selectedBackdropId === "custom"
+                          ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                          : "opacity-90 ring-1 ring-white/40"
+                      )}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={customBackdropUrl}
+                        alt="사용자 추가 배경"
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteCustomBackdrop}
+                      aria-label="사용자 배경 삭제"
+                      className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-rose-500 text-white ring-2 ring-zinc-950"
+                    >
+                      <X className="size-2.5 stroke-[3]" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="min-w-0">
-              <h1 className="truncate text-base sm:text-lg font-bold tracking-tight text-white">
-                네컷 스튜디오
-              </h1>
-              <p className="hidden sm:block text-xs text-zinc-400">
-                {layoutConfig.label} · {totalCuts}컷 연속 촬영
-              </p>
+
+            {/* Frame solid colors (circle swatches only) */}
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-zinc-400">단색 프레임</span>
+              <div className="flex flex-wrap items-center gap-2.5 py-0.5">
+                {FRAME_COLORS.map((color) => {
+                  const active = !useBackdropAsFrame && frameColorId === color.id;
+                  const isDark = color.id === "black";
+                  return (
+                    <button
+                      key={color.id}
+                      type="button"
+                      onClick={() => handleSelectFrameColor(color.id)}
+                      aria-label={`${color.label} 프레임 선택`}
+                      title={color.label}
+                      className={cn(
+                        "relative flex size-9 shrink-0 items-center justify-center rounded-full transition-all",
+                        active
+                          ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                          : "opacity-85 ring-1 ring-white/25 hover:opacity-100"
+                      )}
+                      style={{ backgroundColor: color.swatch }}
+                    >
+                      {active && (
+                        <Check
+                          className={cn(
+                            "size-4 stroke-[2.5]",
+                            isDark ? "text-white" : "text-zinc-900"
+                          )}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <Badge
-              variant="secondary"
-              className="bg-white/10 text-zinc-200 border border-white/10 font-medium tabular-nums"
-            >
-              {capturedCount} / {totalCuts} 컷
-            </Badge>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => setScreen("layout")}
-              className="rounded-full text-zinc-300 hover:bg-white/10 hover:text-white px-2.5"
-            >
-              <Grid2x2 className="size-3.5" />
-              <span className="hidden sm:inline">레이아웃</span>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => {
-                cancelSequence();
-                setScreen("intro");
-              }}
-              className="hidden sm:inline-flex rounded-full text-zinc-400 hover:bg-white/10 hover:text-white"
-            >
-              입구로
-            </Button>
-            {hasAnyPhoto && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isBusy}
-                onClick={handleResetAll}
-                className="rounded-full border-white/20 bg-white/5 text-zinc-200 hover:bg-white/10 hover:text-white"
-              >
-                <RotateCcw className="size-3.5" />
-                <span className="hidden sm:inline">전체 다시 찍기</span>
-                <span className="sm:hidden">초기화</span>
-              </Button>
-            )}
-          </div>
-        </div>
+            {/* Filter selection (Original / Warm / Cool text only) */}
+            <div className="space-y-2">
+              <span className="flex items-center gap-1 text-xs font-semibold text-zinc-400">
+                <SlidersHorizontal className="size-3.5" />
+                필터
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {FILTERS.map((filter) => {
+                  const active = captureFilterId === filter.id;
+                  return (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      onClick={() => setCaptureFilterId(filter.id)}
+                      aria-pressed={active}
+                      className={cn(
+                        "rounded-full border px-3.5 py-1 text-xs font-medium transition-all",
+                        active
+                          ? "border-white bg-white text-zinc-950"
+                          : "border-white/15 bg-white/5 text-zinc-300 hover:border-white/35"
+                      )}
+                    >
+                      {filter.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-        {/* Mobile segmented tab switcher */}
-        <div className="mx-auto max-w-6xl px-4 pb-2.5 lg:hidden">
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/10 p-1">
-            <button
-              type="button"
-              onClick={() => setMobileTab("camera")}
-              className={cn(
-                "flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-all",
-                mobileTab === "camera"
-                  ? "bg-white text-zinc-950 shadow-xs"
-                  : "text-zinc-300 hover:text-white"
-              )}
-            >
-              <Camera className="size-3.5" />
-              카메라 촬영
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileTab("studio")}
-              className={cn(
-                "flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition-all",
-                mobileTab === "studio"
-                  ? "bg-white text-zinc-950 shadow-xs"
-                  : "text-zinc-300 hover:text-white"
-              )}
-            >
-              <Sparkles className="size-3.5" />
-              결과물 · 저장
-              {hasAnyPhoto && (
-                <span className="inline-flex size-4 items-center justify-center rounded-full bg-zinc-950 text-[10px] font-bold text-white">
-                  {capturedCount}
-                </span>
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main black-box booth workspace */}
-      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-4 py-5 pb-14 sm:px-6 lg:grid-cols-[minmax(0,1.26fr)_minmax(380px,0.9fr)] lg:items-start lg:py-7">
-        {/* LEFT COLUMN: 5 default backdrop circles + max-1 custom backdrop add/delete + dark booth stage with pure-white LEDs */}
-        <section
-          className={cn(
-            "flex flex-col gap-4",
-            mobileTab !== "camera" && "hidden lg:flex"
-          )}
-        >
-          {/* Black-box photo booth interior enclosure (strictly pure black outside shooting screen) */}
-          <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#050507] p-3 sm:p-5 shadow-[0_24px_70px_rgba(0,0,0,0.9)]">
-            <div className="relative z-10 flex flex-col gap-4 sm:gap-5">
-              {/* Top row: 5 default backdrop circles + max 1 custom user backdrop upload/delete */}
-              <div className="flex flex-col items-center gap-3 pt-0.5">
-                <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3.5">
-                  {BACKDROPS.map((backdrop) => {
-                    const active = selectedBackdropId === backdrop.id;
+            {/* Minimal icon-only photo tone adjustments (brightness, contrast, saturation, warmth) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { key: "brightness", label: "밝기", Icon: Sun },
+                      { key: "contrast", label: "대비", Icon: Contrast },
+                      { key: "saturate", label: "채도", Icon: Droplet },
+                      { key: "warmth", label: "색온도", Icon: Thermometer },
+                    ] as const
+                  ).map(({ key, label, Icon }) => {
+                    const isSelected = activeAdjustKey === key;
+                    const isModified = photoAdjustments[key] !== 0;
                     return (
                       <button
-                        key={backdrop.id}
+                        key={key}
                         type="button"
-                        onClick={() => handleSelectBackdrop(backdrop.id)}
-                        title={`배경지: ${backdrop.label}`}
-                        aria-label={`${backdrop.label} 배경지 선택`}
-                        aria-pressed={active}
+                        onClick={() =>
+                          setActiveAdjustKey((prev) => (prev === key ? null : key))
+                        }
+                        aria-label={label}
+                        title={label}
+                        aria-pressed={isSelected}
                         className={cn(
-                          "group relative size-10 sm:size-11 shrink-0 overflow-hidden rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
-                          active
-                            ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#050507] shadow-[0_0_16px_rgba(255,255,255,0.35)]"
-                            : "opacity-85 ring-1 ring-white/30 hover:opacity-100 hover:scale-105"
+                          "relative flex size-8 items-center justify-center rounded-full border transition-all",
+                          isSelected
+                            ? "border-white bg-white text-zinc-950"
+                            : isModified
+                              ? "border-white/50 bg-white/10 text-white"
+                              : "border-white/15 bg-white/5 text-zinc-400 hover:border-white/35 hover:text-white"
                         )}
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={backdrop.imageUrl}
-                          alt={backdrop.label}
-                          className="h-full w-full object-cover"
-                        />
-                        {active && (
-                          <span className="absolute inset-0 flex items-center justify-center bg-black/28">
-                            <Check className="size-4 text-white drop-shadow" />
-                          </span>
+                        <Icon className="size-3.5" />
+                        {isModified && !isSelected && (
+                          <span className="absolute top-1 right-1 size-1.5 rounded-full bg-white" />
                         )}
                       </button>
                     );
                   })}
-
-                  {/* Divider */}
-                  <span className="h-6 w-px bg-white/15 mx-0.5" aria-hidden="true" />
-
-                  {/* Custom User Backdrop Slot (Max 1: add button OR uploaded image with delete button) */}
-                  {customBackdropUrl ? (
-                    <div className="relative shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleSelectBackdrop("custom")}
-                        title="내 배경 선택"
-                        aria-label="내 배경 선택"
-                        aria-pressed={selectedBackdropId === "custom"}
-                        className={cn(
-                          "relative size-10 sm:size-11 overflow-hidden rounded-full transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white",
-                          selectedBackdropId === "custom"
-                            ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#050507] shadow-[0_0_16px_rgba(255,255,255,0.35)]"
-                            : "opacity-90 ring-1 ring-white/40 hover:opacity-100 hover:scale-105"
-                        )}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={customBackdropUrl}
-                          alt="사용자 추가 배경"
-                          className="h-full w-full object-cover"
-                        />
-                        {selectedBackdropId === "custom" && (
-                          <span className="absolute inset-0 flex items-center justify-center bg-black/28">
-                            <Check className="size-4 text-white drop-shadow" />
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDeleteCustomBackdrop}
-                        aria-label="사용자 배경 삭제"
-                        title="사용자 배경 삭제"
-                        className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-rose-500 text-white ring-2 ring-[#050507] shadow hover:bg-rose-400 transition-colors"
-                      >
-                        <X className="size-3 stroke-[3]" />
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleTriggerCustomBackdropUpload}
-                      title="내 배경 추가 (최대 1개)"
-                      aria-label="사용자 배경 추가"
-                      className="flex h-10 sm:h-11 items-center gap-1.5 rounded-full border border-dashed border-white/35 bg-white/5 px-3 text-[11px] font-semibold text-zinc-200 transition-all hover:border-white/70 hover:bg-white/10 hover:text-white"
-                    >
-                      <ImagePlus className="size-3.5" />
-                      <span>배경 추가</span>
-                    </button>
-                  )}
                 </div>
 
-                {/* Base Black/White background toggle + Pure White LED Light ON/OFF toggle + active label */}
-                <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
-                  <div className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950 p-1">
+                {(photoAdjustments.brightness !== 0 ||
+                  photoAdjustments.contrast !== 0 ||
+                  photoAdjustments.saturate !== 0 ||
+                  photoAdjustments.warmth !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setPhotoAdjustments(DEFAULT_PHOTO_ADJUSTMENTS)}
+                    aria-label="색감 초기화"
+                    title="초기화"
+                    className="flex size-7 items-center justify-center rounded-full text-zinc-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <RotateCcw className="size-3" />
+                  </button>
+                )}
+              </div>
+
+              {activeAdjustKey && (
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
+                  <input
+                    type="range"
+                    min={-50}
+                    max={50}
+                    step={2}
+                    value={photoAdjustments[activeAdjustKey]}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setPhotoAdjustments((prev) => ({ ...prev, [activeAdjustKey]: val }));
+                    }}
+                    aria-label={activeAdjustKey}
+                    className="h-1.5 flex-1 cursor-pointer accent-white"
+                  />
+                  <span className="w-8 text-right font-mono text-[11px] tabular-nums text-zinc-300">
+                    {photoAdjustments[activeAdjustKey] > 0
+                      ? `+${photoAdjustments[activeAdjustKey]}`
+                      : photoAdjustments[activeAdjustKey]}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Free-text settings (merged caption + date + font + color) */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="frame-caption"
+                  className="flex items-center gap-1 text-xs font-semibold text-zinc-400"
+                >
+                  <Type className="size-3.5" />
+                  자유 문구 설정
+                </label>
+                <span className="text-[11px] tabular-nums text-zinc-500">
+                  {caption.length}/{MAX_CAPTION_LENGTH}
+                </span>
+              </div>
+              <Input
+                id="frame-caption"
+                value={caption}
+                onChange={(e) => setCaption(e.target.value.slice(0, MAX_CAPTION_LENGTH))}
+                maxLength={MAX_CAPTION_LENGTH}
+                placeholder="문구 입력 (최대 20자)"
+                className="h-10 rounded-xl border-white/15 bg-white/5 text-white placeholder:text-zinc-500 text-sm"
+              />
+
+              {/* Font selector (B rendered in each font) */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {CAPTION_FONTS.map((font) => {
+                  const active = captionFontId === font.id;
+                  return (
                     <button
+                      key={font.id}
                       type="button"
-                      onClick={() => handleSelectBaseTheme("black")}
-                      aria-pressed={selectedBackdropId === null && baseScreenTheme === "black"}
+                      onClick={() => setCaptionFontId(font.id)}
+                      aria-label={`폰트 ${font.label}`}
+                      title={font.label}
+                      aria-pressed={active}
+                      style={{ fontFamily: font.fontFamily }}
                       className={cn(
-                        "flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition-all",
-                        selectedBackdropId === null && baseScreenTheme === "black"
-                          ? "bg-white text-zinc-950"
-                          : "text-zinc-300 hover:text-white"
+                        "flex size-8 items-center justify-center rounded-lg border text-sm font-semibold transition-all",
+                        font.previewClass,
+                        active
+                          ? "border-white bg-white text-zinc-950"
+                          : "border-white/15 bg-white/5 text-zinc-300 hover:border-white/35"
                       )}
                     >
-                      <span className="size-2.5 rounded-full bg-black ring-1 ring-zinc-400" />
-                      블랙
+                      B
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectBaseTheme("white")}
-                      aria-pressed={selectedBackdropId === null && baseScreenTheme === "white"}
-                      className={cn(
-                        "flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition-all",
-                        selectedBackdropId === null && baseScreenTheme === "white"
-                          ? "bg-white text-zinc-950"
-                          : "text-zinc-300 hover:text-white"
-                      )}
-                    >
-                      <span className="size-2.5 rounded-full bg-white ring-1 ring-zinc-400" />
-                      화이트
-                    </button>
-                  </div>
+                  );
+                })}
+              </div>
+
+              {/* Text color selector (small circular swatches + Palette button) */}
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {CAPTION_COLORS.map((c) => {
+                    const active = captionColorId === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setCaptionColorId(c.id);
+                          setColorPaletteOpen(false);
+                        }}
+                        aria-label={`문구 색상 ${c.label}`}
+                        title={c.label}
+                        aria-pressed={active}
+                        className={cn(
+                          "size-6 shrink-0 rounded-full transition-all",
+                          active
+                            ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                            : "opacity-85 ring-1 ring-white/25 hover:opacity-100"
+                        )}
+                        style={{ background: c.swatch }}
+                      />
+                    );
+                  })}
 
                   <button
                     type="button"
-                    onClick={() => setLightsOn((prev) => !prev)}
-                    aria-pressed={lightsOn}
+                    onClick={() => {
+                      setCaptionColorId("custom");
+                      setColorPaletteOpen((prev) => !prev);
+                    }}
+                    aria-label="사용자 지정 색상 팔레트"
+                    title="직접 색상 선택"
+                    aria-pressed={captionColorId === "custom"}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[11px] font-semibold transition-all",
-                      lightsOn
-                        ? "border-white/80 bg-white text-zinc-950 shadow-[0_0_16px_rgba(255,255,255,0.28)] hover:bg-zinc-200"
-                        : "border-white/20 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white"
+                      "flex size-6 shrink-0 items-center justify-center rounded-full border transition-all",
+                      captionColorId === "custom"
+                        ? "scale-110 border-white ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                        : "border-white/25 bg-white/10 text-zinc-200 hover:border-white/50 hover:text-white"
                     )}
+                    style={
+                      captionColorId === "custom"
+                        ? { backgroundColor: customCaptionColor }
+                        : undefined
+                    }
                   >
-                    {lightsOn ? (
-                      <>
-                        <Lightbulb className="size-3.5" />
-                        조명 ON
-                      </>
-                    ) : (
-                      <>
-                        <LightbulbOff className="size-3.5" />
-                        조명 OFF
-                      </>
-                    )}
-                  </button>
-
-                  <span className="flex items-center gap-1 text-[11px] font-medium text-zinc-400">
-                    <ImageIcon className="size-3" />
-                    <strong className="text-zinc-200">{currentBgLabel}</strong>
-                  </span>
-                </div>
-              </div>
-
-              {/* Shooting screen flanked by TWO pure-white rounded-rectangle LED lights */}
-              <div className="flex items-stretch gap-2.5 sm:gap-4 md:gap-5">
-                {/* LEFT pure-white LED light (never tinted by backdrop) */}
-                <div
-                  key={`led-left-${lightsOn ? flashKey : "off"}`}
-                  aria-hidden="true"
-                  className={cn(
-                    "relative w-4 sm:w-8 md:w-10 shrink-0 self-stretch my-1.5 sm:my-2.5 rounded-2xl sm:rounded-[26px] border transition-all duration-300",
-                    lightsOn
-                      ? "border-white bg-gradient-to-b from-white via-[#fcfcfc] to-white ring-2 ring-zinc-600/80"
-                      : "border-zinc-800 bg-zinc-900 ring-1 ring-zinc-800",
-                    lightsOn && flashKey > 0 && "strobe-pulse"
-                  )}
-                  style={
-                    lightsOn
-                      ? {
-                          boxShadow:
-                            "0 0 28px 4px rgba(255,255,255,0.55), 0 0 56px 10px rgba(255,255,255,0.22), inset 0 0 14px rgba(255,255,255,0.98)",
-                        }
-                      : undefined
-                  }
-                >
-                  <div
-                    className={cn(
-                      "absolute inset-1 rounded-xl sm:rounded-[20px] transition-opacity duration-300",
-                      lightsOn ? "bg-white opacity-95" : "bg-zinc-800/40 opacity-40"
-                    )}
-                  />
-                </div>
-
-                {/* CENTER PiP shooting screen: live camera inside selected backdrop/black/white frame */}
-                <div
-                  className={cn(
-                    "relative min-w-0 flex-1 overflow-hidden rounded-2xl p-3.5 sm:p-6 md:p-7 transition-colors duration-300 ring-1",
-                    activeBackdrop
-                      ? "ring-white/20"
-                      : baseScreenTheme === "white"
-                        ? "bg-white ring-black/10"
-                        : "bg-black ring-white/15"
-                  )}
-                  style={
-                    activeBackdrop
-                      ? {
-                          backgroundImage: `url(${activeBackdrop.imageUrl})`,
-                          backgroundSize: "cover",
-                          backgroundPosition: "center",
-                        }
-                      : undefined
-                  }
-                >
-                  <div
-                    className={cn(
-                      "relative z-10 overflow-hidden rounded-xl sm:rounded-2xl",
-                      isLightScreenBg
-                        ? "shadow-[0_14px_38px_rgba(0,0,0,0.28)] ring-1 ring-black/15"
-                        : "shadow-[0_14px_38px_rgba(0,0,0,0.72)] ring-1 ring-white/25"
-                    )}
-                  >
-                    <CameraStage
-                      ref={cameraRef}
-                      filterId={filterId}
-                      phase={phase}
-                      totalCuts={totalCuts}
-                      currentCutIndex={currentCutIndex}
-                      countdown={countdown}
-                      restRemaining={restRemaining}
-                      flashKey={flashKey}
-                      soundEnabled={soundEnabled}
-                      onToggleSound={() => setSoundEnabled((prev) => !prev)}
-                      onReadyChange={setCameraReady}
-                      onUploadPhoto={handleUploadFallbackPhoto}
-                      retakeTargetIndex={retakeTargetIndex}
+                    <Palette
+                      className={cn(
+                        "size-3.5",
+                        captionColorId === "custom" ? "text-white drop-shadow" : ""
+                      )}
                     />
-                  </div>
+                  </button>
                 </div>
 
-                {/* RIGHT pure-white LED light (never tinted by backdrop) */}
-                <div
-                  key={`led-right-${lightsOn ? flashKey : "off"}`}
-                  aria-hidden="true"
-                  className={cn(
-                    "relative w-4 sm:w-8 md:w-10 shrink-0 self-stretch my-1.5 sm:my-2.5 rounded-2xl sm:rounded-[26px] border transition-all duration-300",
-                    lightsOn
-                      ? "border-white bg-gradient-to-b from-white via-[#fcfcfc] to-white ring-2 ring-zinc-600/80"
-                      : "border-zinc-800 bg-zinc-900 ring-1 ring-zinc-800",
-                    lightsOn && flashKey > 0 && "strobe-pulse"
-                  )}
-                  style={
-                    lightsOn
-                      ? {
-                          boxShadow:
-                            "0 0 28px 4px rgba(255,255,255,0.55), 0 0 56px 10px rgba(255,255,255,0.22), inset 0 0 14px rgba(255,255,255,0.98)",
-                        }
-                      : undefined
-                  }
-                >
-                  <div
-                    className={cn(
-                      "absolute inset-1 rounded-xl sm:rounded-[20px] transition-opacity duration-300",
-                      lightsOn ? "bg-white opacity-95" : "bg-zinc-800/40 opacity-40"
-                    )}
+                {colorPaletteOpen && (
+                  <CustomColorPalette
+                    color={customCaptionColor}
+                    onChange={(hex) => {
+                      setCustomCaptionColor(hex);
+                      setCaptionColorId("custom");
+                    }}
+                    onClose={() => setColorPaletteOpen(false)}
                   />
-                </div>
+                )}
               </div>
-            </div>
-          </div>
 
-          {/* Capture action bar */}
-          <Card className="border-white/10 bg-zinc-950/90 text-zinc-100 shadow-lg">
-            <CardContent className="flex flex-col gap-4 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Timer selector (3s / 5s) */}
-                <div className="flex items-center gap-2">
-                  <span className="flex items-center gap-1 text-xs font-semibold text-zinc-400">
-                    <Timer className="size-3.5" />
-                    타이머
-                  </span>
-                  <div className="inline-flex rounded-full bg-white/10 p-1 ring-1 ring-white/10">
-                    {([3, 5] as TimerSeconds[]).map((sec) => (
-                      <button
-                        key={sec}
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => setTimerSeconds(sec)}
-                        className={cn(
-                          "rounded-full px-3.5 py-1 text-xs font-semibold transition-all disabled:opacity-50",
-                          timerSeconds === sec
-                            ? "bg-white text-zinc-950 shadow-xs"
-                            : "text-zinc-300 hover:text-white"
-                        )}
-                      >
-                        {sec}초
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Primary shutter / cancel button */}
-                {isBusy ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="flex items-center gap-1.5 text-xs text-zinc-400">
+                  <Calendar className="size-3.5" />
+                  {showDate ? (
+                    <span className="font-mono font-medium text-zinc-200">
+                      {dateText || "YYYY.MM.DD"}
+                    </span>
+                  ) : (
+                    <span className="text-zinc-500">날짜 삭제됨</span>
+                  )}
+                </span>
+                {showDate ? (
                   <Button
                     type="button"
-                    size="lg"
-                    variant="destructive"
-                    onClick={cancelSequence}
-                    className="h-12 w-full sm:w-auto sm:min-w-[190px] rounded-full text-sm font-bold"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setShowDate(false)}
+                    className="rounded-full border-white/20 bg-white/5 text-zinc-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 gap-1"
                   >
-                    <X className="size-4" />
-                    촬영 중단
+                    <Eraser className="size-3" />
+                    지우기
                   </Button>
                 ) : (
                   <Button
                     type="button"
-                    size="lg"
-                    disabled={!cameraReady}
-                    onClick={handleStartSequence}
-                    className="h-12 w-full sm:w-auto sm:min-w-[205px] rounded-full bg-white text-zinc-950 hover:bg-zinc-200 text-sm font-bold shadow-[0_0_24px_rgba(255,255,255,0.2)]"
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => setShowDate(true)}
+                    className="rounded-full bg-white text-zinc-950 hover:bg-zinc-200 gap-1"
                   >
-                    <Camera className="size-4.5" />
-                    {capturedCount === totalCuts
-                      ? `새로 ${totalCuts}컷 촬영하기`
-                      : `${totalCuts}컷 촬영 시작`}
+                    <Calendar className="size-3" />
+                    날짜 넣기
                   </Button>
                 )}
               </div>
+            </div>
 
-              {/* Quick filter pills right below camera */}
-              <div className="space-y-2 border-t border-white/10 pt-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-300">실시간 필터 미리보기</span>
-                  <span className="text-[11px] text-zinc-500">
-                    촬영 후에도 자유롭게 변경할 수 있어요
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {FILTERS.map((filter) => {
-                    const active = filterId === filter.id;
-                    return (
-                      <button
-                        key={filter.id}
-                        type="button"
-                        onClick={() => handleSelectFilter(filter.id)}
-                        className={cn(
-                          "flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left transition-all",
-                          active
-                            ? "border-white bg-white text-zinc-950 shadow-xs"
-                            : "border-white/10 bg-white/5 text-zinc-200 hover:border-white/25 hover:bg-white/10"
-                        )}
-                      >
-                        <span
-                          className="size-6 shrink-0 rounded-full ring-1 ring-black/20"
-                          style={{ background: filter.swatchGradient }}
-                        />
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-semibold leading-tight">
-                            {filter.label}
-                          </div>
-                          <div
-                            className={cn(
-                              "truncate text-[10px] leading-tight mt-0.5",
-                              active ? "text-zinc-600" : "text-zinc-400"
-                            )}
-                          >
-                            {filter.description}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <p className="px-1 text-center lg:text-left text-xs text-zinc-500">
-            촬영 버튼을 누르면 <strong className="text-zinc-300">{timerSeconds}초 카운트다운</strong> 후{" "}
-            <strong className="text-zinc-300">{totalCuts}컷</strong>이 연속 촬영되며,
-            컷 사이에 <strong className="text-zinc-300">2초 쉬는 시간</strong>이 주어집니다.
-          </p>
-        </section>
-
-        {/* RIGHT COLUMN: Live composite frame preview (+ side B&W toggle), customization, save & share */}
-        <section
-          className={cn(
-            "flex flex-col gap-4",
-            mobileTab !== "studio" && "hidden lg:flex"
-          )}
-        >
-          {/* Preview + side B&W toggle button + cut retake tray */}
-          <Card className="border-white/10 bg-zinc-950/90 text-zinc-100 shadow-lg">
-            <CardContent className="pt-4">
-              <FramePreview
-                photos={photos}
-                layout={layout}
-                frameColorId={frameColorId}
-                frameBackdropId={activeFrameBackdropId}
-                customBackdropUrl={customBackdropUrl}
-                filterId={filterId}
-                isBwActive={isBwActive}
-                onToggleBw={handleToggleResultBw}
-                caption={caption}
-                dateText={dateText}
-                showDate={showDate}
-                onRetakeCut={handleRetakeCut}
-                isBusy={isBusy}
-                retakeTargetIndex={retakeTargetIndex}
-              />
-            </CardContent>
-          </Card>
-
-          {/* Customization controls */}
-          <Card className="border-white/10 bg-zinc-950/90 text-zinc-100 shadow-lg">
-            <CardHeader className="pb-2">
-              <CardTitle className="flex items-center justify-between text-sm font-bold text-white">
-                <span className="flex items-center gap-2">
-                  <Palette className="size-4 text-zinc-400" />
-                  프레임 꾸미기
-                </span>
-                {useBackdropAsFrame && activeBackdrop && (
-                  <Badge className="bg-white/10 text-zinc-200 border border-white/15 text-[10px]">
-                    {activeBackdrop.label}
-                  </Badge>
-                )}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              {/* Layout toggle (1x4, 2x2, 3x3) */}
-              <div className="space-y-2">
-                <span className="text-xs font-semibold text-zinc-400">레이아웃</span>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => applyLayoutChange("strip")}
-                    className={cn(
-                      "flex flex-col items-center justify-center gap-1 rounded-xl border py-2.5 px-2 text-xs font-semibold transition-all disabled:opacity-50",
-                      layout === "strip"
-                        ? "border-white bg-white text-zinc-950 shadow-xs"
-                        : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                    )}
-                  >
-                    <Square className="size-3.5" />
-                    <span>1×4 (4컷)</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => applyLayoutChange("grid")}
-                    className={cn(
-                      "flex flex-col items-center justify-center gap-1 rounded-xl border py-2.5 px-2 text-xs font-semibold transition-all disabled:opacity-50",
-                      layout === "grid"
-                        ? "border-white bg-white text-zinc-950 shadow-xs"
-                        : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                    )}
-                  >
-                    <Grid2x2 className="size-3.5" />
-                    <span>2×2 (4컷)</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => applyLayoutChange("grid3x3")}
-                    className={cn(
-                      "flex flex-col items-center justify-center gap-1 rounded-xl border py-2.5 px-2 text-xs font-semibold transition-all disabled:opacity-50",
-                      layout === "grid3x3"
-                        ? "border-white bg-white text-zinc-950 shadow-xs"
-                        : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
-                    )}
-                  >
-                    <Grid3x3 className="size-3.5" />
-                    <span>3×3 (9컷)</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Frame solid color swatches */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-400">프레임 단색</span>
-                  <span className="text-[11px] text-zinc-500">
-                    배경지 또는 내 배경도 사용 가능
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {FRAME_COLORS.map((color) => {
-                    const active = !useBackdropAsFrame && frameColorId === color.id;
-                    const isDark = color.id === "black";
-                    return (
-                      <button
-                        key={color.id}
-                        type="button"
-                        onClick={() => handleSelectFrameColor(color.id)}
-                        aria-label={`${color.label} 프레임 선택`}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-full border py-1.5 pl-1.5 pr-3 text-xs font-medium transition-all",
-                          active
-                            ? "border-white bg-white/15 text-white ring-1 ring-white"
-                            : "border-white/15 bg-white/5 text-zinc-300 hover:border-white/30"
-                        )}
-                      >
-                        <span
-                          className="flex size-5 items-center justify-center rounded-full border border-white/25"
-                          style={{ backgroundColor: color.swatch }}
-                        >
-                          {active && (
-                            <Check
-                              className={cn("size-3 stroke-[3]", isDark ? "text-white" : "text-zinc-900")}
-                            />
-                          )}
-                        </span>
-                        {color.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Mobile backdrop + custom upload controls inside studio tab */}
-              <div className="space-y-2 lg:hidden">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-400">배경지 선택</span>
-                  {customBackdropUrl ? (
-                    <button
+            {/* Logo settings: custom color + delete/restore + clear both */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-400">로고 설정</span>
+                <div className="flex items-center gap-1.5">
+                  {(showLogo || showDate) && (
+                    <Button
                       type="button"
-                      onClick={handleDeleteCustomBackdrop}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-400 hover:text-rose-300"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setShowLogo(false);
+                        setShowDate(false);
+                        setLogoPaletteOpen(false);
+                      }}
+                      className="rounded-full text-zinc-400 hover:bg-white/10 hover:text-white text-[11px]"
                     >
-                      <Trash2 className="size-3" />
-                      내 배경 삭제
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleTriggerCustomBackdropUpload}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-300 hover:text-white"
-                    >
-                      <ImagePlus className="size-3" />
-                      배경 추가 (최대 1개)
-                    </button>
+                      모두 지우기
+                    </Button>
                   )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5 py-1">
-                  {BACKDROPS.map((backdrop) => {
-                    const active = useBackdropAsFrame && selectedBackdropId === backdrop.id;
-                    return (
-                      <button
-                        key={backdrop.id}
-                        type="button"
-                        onClick={() => handleSelectBackdrop(backdrop.id)}
-                        aria-label={`${backdrop.label} 배경지 선택`}
-                        className={cn(
-                          "relative size-10 shrink-0 overflow-hidden rounded-full transition-all",
-                          active
-                            ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
-                            : "opacity-85 ring-1 ring-white/25"
-                        )}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={backdrop.imageUrl}
-                          alt={backdrop.label}
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                    );
-                  })}
-                  {customBackdropUrl && (
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => handleSelectBackdrop("custom")}
-                        aria-label="내 배경 선택"
-                        className={cn(
-                          "relative size-10 shrink-0 overflow-hidden rounded-full transition-all",
-                          useBackdropAsFrame && selectedBackdropId === "custom"
-                            ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
-                            : "opacity-90 ring-1 ring-white/40"
-                        )}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={customBackdropUrl}
-                          alt="사용자 추가 배경"
-                          className="h-full w-full object-cover"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDeleteCustomBackdrop}
-                        aria-label="사용자 배경 삭제"
-                        className="absolute -top-1 -right-1 flex size-4.5 items-center justify-center rounded-full bg-rose-500 text-white ring-2 ring-zinc-950"
-                      >
-                        <X className="size-2.5 stroke-[3]" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Custom caption (max 20 chars) + default today date with explicit Erase button */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="frame-caption"
-                    className="flex items-center gap-1 text-xs font-semibold text-zinc-400"
-                  >
-                    <Type className="size-3.5" />
-                    하단 문구
-                  </label>
-                  <span className="text-[11px] tabular-nums text-zinc-500">
-                    {caption.length}/{MAX_CAPTION_LENGTH}
-                  </span>
-                </div>
-                <Input
-                  id="frame-caption"
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value.slice(0, MAX_CAPTION_LENGTH))}
-                  maxLength={MAX_CAPTION_LENGTH}
-                  placeholder="짧은 문구 입력 (예: 오늘의 우리)"
-                  className="h-10 rounded-xl border-white/15 bg-white/5 text-white placeholder:text-zinc-500 text-sm"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
-                  <span className="flex items-center gap-1.5 text-xs text-zinc-400">
-                    <Calendar className="size-3.5" />
-                    {showDate ? (
-                      <>
-                        날짜:{" "}
-                        <span className="font-mono font-medium text-zinc-200">
-                          {dateText || "YYYY.MM.DD"}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-zinc-500">날짜가 지워졌습니다</span>
-                    )}
-                  </span>
-                  {showDate ? (
+                  {showLogo ? (
                     <Button
                       type="button"
                       size="xs"
                       variant="outline"
-                      onClick={() => setShowDate(false)}
+                      onClick={() => {
+                        setShowLogo(false);
+                        setLogoPaletteOpen(false);
+                      }}
                       className="rounded-full border-white/20 bg-white/5 text-zinc-200 hover:bg-rose-500/20 hover:border-rose-400/50 hover:text-rose-200 gap-1"
                     >
-                      <Eraser className="size-3" />
-                      지우기
+                      <Trash2 className="size-3" />
+                      로고 삭제
                     </Button>
                   ) : (
                     <Button
                       type="button"
                       size="xs"
                       variant="secondary"
-                      onClick={() => setShowDate(true)}
+                      onClick={() => setShowLogo(true)}
                       className="rounded-full bg-white text-zinc-950 hover:bg-zinc-200 gap-1"
                     >
-                      <Calendar className="size-3" />
-                      날짜 다시 넣기
+                      로고 다시 넣기
                     </Button>
                   )}
                 </div>
               </div>
 
-              {/* Export & Share actions */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-white/10">
-                <Button
-                  type="button"
-                  size="lg"
-                  disabled={!hasAnyPhoto || isExporting || isBusy}
-                  onClick={handleSaveImage}
-                  className="h-11 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 font-semibold shadow-sm"
-                >
-                  <Download className="size-4" />
-                  이미지 저장
-                </Button>
-                <Button
-                  type="button"
-                  size="lg"
-                  variant="outline"
-                  disabled={!hasAnyPhoto || isExporting || isBusy}
-                  onClick={handleShareImage}
-                  className="h-11 rounded-xl border-white/20 bg-white/5 text-white hover:bg-white/10 font-semibold"
-                >
-                  <Share2 className="size-4" />
-                  공유하기
-                </Button>
-              </div>
+              {showLogo && (
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {CAPTION_COLORS.map((c) => {
+                      const active = logoColorId === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setLogoColorId(c.id);
+                            setLogoPaletteOpen(false);
+                          }}
+                          aria-label={`로고 색상 ${c.label}`}
+                          title={c.label}
+                          aria-pressed={active}
+                          className={cn(
+                            "size-6 shrink-0 rounded-full transition-all",
+                            active
+                              ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                              : "opacity-85 ring-1 ring-white/25 hover:opacity-100"
+                          )}
+                          style={{ background: c.swatch }}
+                        />
+                      );
+                    })}
 
-              {/* Explicit privacy assurance notice */}
-              <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-3 py-2 text-[11px] font-medium text-emerald-300">
-                <ShieldCheck className="size-3.5 shrink-0" />
-                <span>사진은 외부로 전송되지 않습니다</span>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLogoColorId("custom");
+                        setLogoPaletteOpen((prev) => !prev);
+                      }}
+                      aria-label="로고 사용자 지정 색상 팔레트"
+                      title="직접 색상 선택"
+                      aria-pressed={logoColorId === "custom"}
+                      className={cn(
+                        "flex size-6 shrink-0 items-center justify-center rounded-full border transition-all",
+                        logoColorId === "custom"
+                          ? "scale-110 border-white ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                          : "border-white/25 bg-white/10 text-zinc-200 hover:border-white/50 hover:text-white"
+                      )}
+                      style={
+                        logoColorId === "custom"
+                          ? { backgroundColor: customLogoColor }
+                          : undefined
+                      }
+                    >
+                      <Palette
+                        className={cn(
+                          "size-3.5",
+                          logoColorId === "custom" ? "text-white drop-shadow" : ""
+                        )}
+                      />
+                    </button>
+                  </div>
 
-              {!hasAnyPhoto && (
-                <p className="text-center text-xs text-zinc-500">
-                  사진을 1컷 이상 촬영하면 저장과 공유를 이용할 수 있어요.
-                </p>
+                  {logoPaletteOpen && (
+                    <CustomColorPalette
+                      color={customLogoColor}
+                      onChange={(hex) => {
+                        setCustomLogoColor(hex);
+                        setLogoColorId("custom");
+                      }}
+                      onClose={() => setLogoPaletteOpen(false)}
+                    />
+                  )}
+                </div>
               )}
-            </CardContent>
-          </Card>
-        </section>
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setRetakeConfirmOpen(true)}
+              className="h-10 rounded-xl text-zinc-400 hover:bg-white/10 hover:text-white gap-1.5 text-xs"
+            >
+              <RotateCcw className="size-3.5" />
+              전체 다시 촬영하기
+            </Button>
+
+            {/* Privacy notice */}
+            <div className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-3 py-2 text-[11px] font-medium text-emerald-300">
+              <ShieldCheck className="size-3.5 shrink-0" />
+              <span>사진은 외부로 전송되지 않습니다</span>
+            </div>
+          </CardContent>
+        </Card>
       </main>
 
-      {/* Non-intrusive bottom toast message */}
-      {toastMessage && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-zinc-900/95 px-4 py-2.5 text-xs sm:text-sm font-medium text-white shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-200 whitespace-nowrap"
-        >
-          {toastMessage}
+      {/* Bottom sticky action bar for Save & Share */}
+      <div className="sticky bottom-0 z-30 border-t border-white/10 bg-[#050507] px-4 py-3 sm:px-6">
+        <div className="mx-auto grid max-w-5xl grid-cols-2 gap-2.5">
+          <Button
+            type="button"
+            size="lg"
+            disabled={isExporting}
+            onClick={handleSaveImage}
+            className="h-11 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 font-semibold"
+          >
+            <Download className="size-4" />
+            {isSaving ? "저장 중..." : "이미지 저장"}
+          </Button>
+          <Button
+            type="button"
+            size="lg"
+            variant="outline"
+            disabled={isExporting}
+            onClick={handleShareImage}
+            className="h-11 rounded-xl border-white/20 bg-white/5 text-white hover:bg-white/10 font-semibold"
+          >
+            <Share2 className="size-4" />
+            공유하기
+          </Button>
         </div>
-      )}
+      </div>
 
-      {/* Share fallback modal */}
-      <ShareModal
-        open={shareModalOpen}
-        onOpenChange={setShareModalOpen}
-        imageUrl={shareImageUrl}
-        imageBlob={shareImageBlob}
-        filename={shareFilename}
-        onDownload={() => {
-          if (shareImageBlob) {
-            triggerBlobDownload(shareImageBlob, shareFilename);
-            showToast("고해상도 PNG 이미지를 저장했어요!");
-          }
-        }}
-      />
+      <FooterCredit />
+
+      {toastBanner}
+
+      <Dialog open={retakeConfirmOpen} onOpenChange={setRetakeConfirmOpen}>
+        <DialogContent className="sm:max-w-sm border-white/15 bg-zinc-950 text-zinc-100">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-white">
+              전체 다시 촬영하기
+            </DialogTitle>
+            <DialogDescription className="text-sm text-zinc-300 pt-1">
+              {photos.filter(Boolean).length || totalCuts}장의 사진은 되돌릴 수 없습니다. 다시
+              촬영하시겠습니까?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRetakeConfirmOpen(false)}
+              className="border-white/20 bg-white/5 text-white hover:bg-white/10"
+            >
+              취소
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setRetakeConfirmOpen(false);
+                handleRetakeAll();
+              }}
+              className="bg-rose-500 text-white hover:bg-rose-400"
+            >
+              다시 촬영하기
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
