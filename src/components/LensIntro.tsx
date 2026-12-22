@@ -96,7 +96,7 @@ export function LensIntro({ onEnter }: LensIntroProps) {
           <div className="relative z-10 flex items-center justify-center">
             {/* Thin machined metallic integration ring blending seamlessly with real lens barrel */}
             <div
-              className="relative flex aspect-square h-[min(92dvh,88vw)] w-[min(92dvh,88vw)] items-center justify-center rounded-full p-[6px] sm:p-[9px]"
+              className="lens-aperture-ring relative flex aspect-square items-center justify-center rounded-full p-[6px] sm:p-[9px]"
               style={{
                 background:
                   "linear-gradient(142deg, rgba(130,126,118,0.55) 0%, rgba(28,28,28,0.92) 32%, rgba(8,8,9,0.98) 64%, rgba(92,88,82,0.48) 100%)",
@@ -115,9 +115,11 @@ export function LensIntro({ onEnter }: LensIntroProps) {
                 {/* Edited concave/fisheye Christmas photo booth (empty dispenser chute, big fill) */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src="/images/christmas-booth.jpg?v=8"
+                  src="/images/christmas-booth.jpg?v=9"
                   alt="Merry Christmas self photo-booth"
                   draggable={false}
+                  loading="eager"
+                  fetchPriority="high"
                   className="h-full w-full scale-[1.11] object-cover"
                 />
 

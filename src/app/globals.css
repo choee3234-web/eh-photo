@@ -261,3 +261,15 @@
 .strobe-pulse {
   animation: strobePulse 420ms ease-out forwards;
 }
+
+/* Fallback cascade for browsers/WebViews that don't support dvh or min() */
+.lens-aperture-ring {
+  width: 88vw;
+  height: 88vw;
+  max-width: 92vh;
+  max-height: 92vh;
+  width: min(92vh, 88vw);
+  height: min(92vh, 88vw);
+  width: min(92dvh, 88vw);
+  height: min(92dvh, 88vw);
+}

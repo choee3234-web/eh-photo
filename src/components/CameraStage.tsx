@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Camera, CameraOff, RefreshCw, Upload } from "lucide-react";
+import { Camera, CameraOff, Plus, RefreshCw, Upload, X } from "lucide-react";
 import { cn } from "cn";
 
 import { Button } from "@/components/ui/button";
@@ -43,7 +43,8 @@ interface CameraStageProps {
   frameBackdropConfig: BackdropConfig | null;
   baseScreenTheme: "black" | "white";
   onReadyChange: (ready: boolean) => void;
-  onUploadPhoto?: (dataUrl: string) => void;
+  onUploadPhoto?: (dataUrl: string, slotIndex?: number) => void;
+  onRemovePhoto?: (slotIndex: number) => void;
   /** Optional live face stickers + beauty (baked into preview, capture and uploads). */
   effects?: FaceEffectsConfig;
 }
@@ -99,6 +100,7 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
       baseScreenTheme,
       onReadyChange,
       onUploadPhoto,
+      onRemovePhoto,
       effects,
     },
     ref
@@ -107,12 +109,14 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
     const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
     const streamRef = React.useRef<MediaStream | null>(null);
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+    const uploadTargetIndexRef = React.useRef<number | null>(null);
     const filterIdRef = React.useRef<FilterId>(filterId);
     const effectsRef = React.useRef<FaceEffectsConfig | undefined>(effects);
 
     const [status, setStatus] = React.useState<CameraStatus>("initializing");
     const [errorMessage, setErrorMessage] = React.useState<string>("");
     const [retryCount, setRetryCount] = React.useState<number>(0);
+    const [isUploading, setIsUploading] = React.useState<boolean>(false);
 
     // Exact composite frame geometry & slot rects (100% shared with final rendered PNG!)
     const dims = React.useMemo(() => getCompositeDimensions(layout), [layout]);
@@ -399,24 +403,43 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
       return () => window.cancelAnimationFrame(rafId);
     }, []);
 
+    const openFilePicker = (targetSlotIndex: number | null) => {
+      uploadTargetIndexRef.current = targetSlotIndex;
+      fileInputRef.current?.click();
+    };
+
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
+      const targetSlot = uploadTargetIndexRef.current;
+      uploadTargetIndexRef.current = null;
+      e.target.value = "";
       if (!file || !onUploadPhoto) return;
 
+      const resolvedIdx =
+        targetSlot !== null ? targetSlot : activeSlotIndex;
+      const targetRect = slotRects[resolvedIdx] ?? activeSlotRect;
+      const targetAspect = targetRect ? targetRect.w / targetRect.h : activeSlotAspectRef.current;
+
+      setIsUploading(true);
       const reader = new FileReader();
+      reader.onerror = () => setIsUploading(false);
       reader.onload = () => {
         const img = new Image();
+        img.onerror = () => setIsUploading(false);
         img.onload = () => {
           const { w: CAPTURE_WIDTH, h: CAPTURE_HEIGHT } = getCaptureSize(
             img.naturalWidth || img.width,
             img.naturalHeight || img.height,
-            activeSlotAspectRef.current
+            targetAspect
           );
           const offscreen = document.createElement("canvas");
           offscreen.width = CAPTURE_WIDTH;
           offscreen.height = CAPTURE_HEIGHT;
           const ctx = offscreen.getContext("2d");
-          if (!ctx) return;
+          if (!ctx) {
+            setIsUploading(false);
+            return;
+          }
 
           drawFilteredMedia(ctx, img, {
             dx: 0,
@@ -428,7 +451,13 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
             sourceWidth: img.naturalWidth || img.width,
             sourceHeight: img.naturalHeight || img.height,
           });
-          const finish = () => onUploadPhoto(offscreen.toDataURL("image/jpeg", 0.96));
+          const finish = () => {
+            setIsUploading(false);
+            onUploadPhoto(
+              offscreen.toDataURL("image/jpeg", 0.96),
+              targetSlot !== null ? targetSlot : undefined
+            );
+          };
           const cfg = effectsRef.current;
           if (!cfg || !hasActiveEffects(cfg)) {
             finish();
@@ -455,10 +484,11 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
         };
         if (typeof reader.result === "string") {
           img.src = reader.result;
+        } else {
+          setIsUploading(false);
         }
       };
       reader.readAsDataURL(file);
-      e.target.value = "";
     };
 
     const isLightFrame = frameBackdropConfig
@@ -623,7 +653,7 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
           className={cn(
             "relative w-full mx-auto",
             status === "error"
-              ? "min-h-[240px] sm:aspect-[4/3] sm:max-h-[62dvh]"
+              ? "min-h-[280px]"
               : "py-1"
           )}
         >
@@ -636,52 +666,185 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
             </div>
           )}
 
-          {/* Error / No Camera fallback overlay */}
-          {status === "error" && (
-            <div className="relative z-20 flex min-h-[240px] sm:h-full w-full flex-col items-center justify-center gap-3 sm:gap-4 bg-zinc-900 px-4 py-5 sm:px-6 sm:py-6 text-center text-white">
-              <div className="flex size-11 sm:size-13 shrink-0 items-center justify-center rounded-full bg-white/10">
-                <CameraOff className="size-5 sm:size-6 text-rose-300" />
-              </div>
-              <div className="space-y-1 max-w-sm">
-                <p className="text-sm sm:text-base font-semibold">카메라를 열 수 없어요</p>
-                <p className="text-xs sm:text-sm leading-snug sm:leading-relaxed text-zinc-300">
-                  {errorMessage}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-                <Button
-                  type="button"
-                  size="default"
-                  onClick={() => setRetryCount((c) => c + 1)}
-                  className="h-9 sm:h-10 bg-white text-zinc-900 hover:bg-zinc-100 rounded-full px-4 sm:px-5 text-xs sm:text-sm"
-                >
-                  <RefreshCw className="size-3.5 sm:size-4" />
-                  다시 연결하기
-                </Button>
-                {onUploadPhoto && (
-                  <>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleFileChange}
-                      className="hidden"
-                    />
-                    <Button
-                      type="button"
-                      size="default"
-                      variant="outline"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="h-9 sm:h-10 rounded-full border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white px-4 sm:px-5 text-xs sm:text-sm"
+          {/* Error / No Camera fallback overlay with upload progress & thumbnails */}
+          {status === "error" && (() => {
+            const totalSlots = photos.length;
+            const uploadedCount = photos.filter((p) => p !== null).length;
+            const progressPct = totalSlots > 0 ? Math.round((uploadedCount / totalSlots) * 100) : 0;
+            const thumbGridCols =
+              totalSlots === 2
+                ? "grid-cols-2 max-w-[260px]"
+                : totalSlots === 3
+                  ? "grid-cols-3 max-w-[340px]"
+                  : totalSlots <= 4
+                    ? "grid-cols-2 sm:grid-cols-4 max-w-[420px]"
+                    : "grid-cols-3 max-w-[340px]";
+
+            return (
+              <div className="relative z-20 flex min-h-[280px] w-full flex-col items-center justify-center gap-4 bg-zinc-900 px-4 py-5 sm:px-6 sm:py-6 text-center text-white">
+                <div className="flex flex-col items-center gap-2">
+                  <div className="flex size-10 sm:size-11 shrink-0 items-center justify-center rounded-full bg-white/10">
+                    <CameraOff className="size-5 text-rose-300" />
+                  </div>
+                  <div className="space-y-1 max-w-sm">
+                    <p className="text-sm sm:text-base font-semibold">카메라를 열 수 없어요</p>
+                    <p className="text-xs sm:text-sm leading-snug text-zinc-300">
+                      {errorMessage}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Upload progress bar + slot thumbnails */}
+                {onUploadPhoto && totalSlots > 0 && (
+                  <div className="w-full max-w-md space-y-3 rounded-xl border border-white/10 bg-zinc-950/70 p-3.5 sm:p-4">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-zinc-300">
+                        {isUploading
+                          ? "사진 불러오는 중..."
+                          : uploadedCount === 0
+                            ? `사진 ${totalSlots}장을 불러와 주세요`
+                            : `${uploadedCount}/${totalSlots}장 업로드 완료`}
+                      </span>
+                      <span
+                        aria-live="polite"
+                        className="rounded-full bg-white/12 px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-white"
+                      >
+                        {uploadedCount}/{totalSlots}
+                      </span>
+                    </div>
+
+                    <div
+                      className="h-1.5 w-full overflow-hidden rounded-full bg-white/10"
+                      role="progressbar"
+                      aria-valuenow={uploadedCount}
+                      aria-valuemin={0}
+                      aria-valuemax={totalSlots}
+                      aria-label="사진 업로드 진행률"
                     >
-                      <Upload className="size-3.5 sm:size-4" />
-                      사진 불러오기
-                    </Button>
-                  </>
+                      <div
+                        className="h-full rounded-full bg-white transition-all duration-300"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+
+                    <div className={cn("mx-auto grid w-full gap-2 sm:gap-2.5", thumbGridCols)}>
+                      {photos.map((photo, idx) => {
+                        const isNextSlot = idx === activeSlotIndex && !photo;
+                        return (
+                          <div
+                            key={idx}
+                            className={cn(
+                              "group relative aspect-[3/4] overflow-hidden rounded-lg border transition-all",
+                              photo
+                                ? "border-white/25 bg-zinc-900"
+                                : isNextSlot
+                                  ? "border-dashed border-white/60 bg-white/10"
+                                  : "border-dashed border-white/20 bg-white/5 hover:border-white/40"
+                            )}
+                          >
+                            {photo ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isUploading}
+                                  onClick={() => openFilePicker(idx)}
+                                  aria-label={`${idx + 1}번 사진 교체`}
+                                  className="relative block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={photo.rawDataUrl}
+                                    alt={`${idx + 1}번 업로드 사진`}
+                                    className="h-full w-full object-cover"
+                                  />
+                                  <span className="pointer-events-none absolute bottom-0 inset-x-0 flex items-center justify-center gap-1 bg-black/65 py-1 text-[10px] font-medium text-white/95 backdrop-blur-[2px] transition-colors group-hover:bg-black/80">
+                                    <RefreshCw className="size-2.5" />
+                                    교체
+                                  </span>
+                                </button>
+                                <span className="pointer-events-none absolute top-1 left-1 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-white">
+                                  {idx + 1}
+                                </span>
+                                {onRemovePhoto && (
+                                  <button
+                                    type="button"
+                                    disabled={isUploading}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onRemovePhoto(idx);
+                                    }}
+                                    aria-label={`${idx + 1}번 사진 삭제`}
+                                    className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-black/75 text-white ring-1 ring-white/20 transition-colors hover:bg-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                                  >
+                                    <X className="size-3 stroke-[2.5]" />
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isUploading}
+                                onClick={() => openFilePicker(idx)}
+                                aria-label={`${idx + 1}번 사진 추가`}
+                                className="flex h-full w-full flex-col items-center justify-center gap-1 text-zinc-400 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                              >
+                                <Plus className="size-4" />
+                                <span className="font-mono text-[11px] font-semibold">
+                                  0{idx + 1}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {uploadedCount > 0 && (
+                      <p className="text-[11px] text-zinc-400">
+                        사진을 누르면 교체, × 버튼으로 삭제할 수 있어요.
+                      </p>
+                    )}
+                  </div>
                 )}
+
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    type="button"
+                    size="default"
+                    onClick={() => setRetryCount((c) => c + 1)}
+                    className="h-9 sm:h-10 bg-white text-zinc-900 hover:bg-zinc-100 rounded-full px-4 sm:px-5 text-xs sm:text-sm"
+                  >
+                    <RefreshCw className="size-3.5 sm:size-4" />
+                    다시 연결하기
+                  </Button>
+                  {onUploadPhoto && (
+                    <>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleFileChange}
+                        className="hidden"
+                      />
+                      <Button
+                        type="button"
+                        size="default"
+                        variant="outline"
+                        disabled={isUploading}
+                        onClick={() => openFilePicker(null)}
+                        className="h-9 sm:h-10 rounded-full border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white px-4 sm:px-5 text-xs sm:text-sm"
+                      >
+                        <Upload className="size-3.5 sm:size-4" />
+                        {uploadedCount > 0
+                          ? `사진 불러오기 (${uploadedCount}/${totalSlots})`
+                          : "사진 불러오기"}
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Clean bare countdown number ONLY (3, 2, 1) — no circles, no borders, no captions */}
           {(phase === "countdown" || phase === "retake-countdown") && countdown > 0 && (

@@ -520,11 +520,18 @@ export function PhotoBoothApp() {
     setScreen("capture");
   };
 
-  const handleUploadFallbackPhoto = (dataUrl: string) => {
+  const handleUploadFallbackPhoto = (dataUrl: string, slotIndex?: number) => {
     const lockedFilter = captureFilterRef.current;
     const next = [...photosRef.current];
     const emptyIdx = next.findIndex((item) => item === null);
-    const targetIdx = emptyIdx !== -1 ? emptyIdx : 0;
+    const targetIdx =
+      typeof slotIndex === "number" && slotIndex >= 0 && slotIndex < next.length
+        ? slotIndex
+        : pendingRetakeIndex !== null
+          ? pendingRetakeIndex
+          : emptyIdx !== -1
+            ? emptyIdx
+            : 0;
     next[targetIdx] = { rawDataUrl: dataUrl, filterId: lockedFilter, takenAt: Date.now() };
     photosRef.current = next;
     setPhotos(next);
@@ -535,6 +542,14 @@ export function PhotoBoothApp() {
       setPendingRetakeIndex(null);
       setScreen("result");
     }
+  };
+
+  const handleRemoveFallbackPhoto = (slotIndex: number) => {
+    const next = [...photosRef.current];
+    if (slotIndex < 0 || slotIndex >= next.length) return;
+    next[slotIndex] = null;
+    photosRef.current = next;
+    setPhotos(next);
   };
 
   const activeFrameBackdropId = useBackdropAsFrame ? selectedBackdropId : null;
@@ -953,6 +968,7 @@ export function PhotoBoothApp() {
                   baseScreenTheme={baseScreenTheme}
                   onReadyChange={setCameraReady}
                   onUploadPhoto={handleUploadFallbackPhoto}
+                  onRemovePhoto={handleRemoveFallbackPhoto}
                   effects={faceEffects}
                 />
               </div>
