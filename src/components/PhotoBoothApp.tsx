@@ -386,11 +386,28 @@ export function PhotoBoothApp() {
 
     const runId = ++runIdRef.current;
     const count = getCutCount(layout);
-    resetResultDecorations();
-    setPendingRetakeIndex(null);
-    setPhotos(createEmptySlots(count));
+    const currentPhotos = photos.length === count ? photos : createEmptySlots(count);
+    const remainingIndices: number[] = [];
+    for (let i = 0; i < count; i++) {
+      if (currentPhotos[i] === null) {
+        remainingIndices.push(i);
+      }
+    }
 
-    for (let idx = 0; idx < count; idx++) {
+    const isFreshStart = remainingIndices.length === 0 || remainingIndices.length === count;
+    const targetIndices =
+      remainingIndices.length > 0
+        ? remainingIndices
+        : Array.from({ length: count }, (_, i) => i);
+
+    if (isFreshStart) {
+      resetResultDecorations();
+      setPhotos(createEmptySlots(count));
+    }
+    setPendingRetakeIndex(null);
+
+    for (let step = 0; step < targetIndices.length; step++) {
+      const idx = targetIndices[step];
       if (runIdRef.current !== runId) return;
 
       setPhase("countdown");
@@ -403,7 +420,7 @@ export function PhotoBoothApp() {
         return;
       }
 
-      if (idx < count - 1) {
+      if (step < targetIndices.length - 1) {
         setPhase("rest");
         const restOk = await waitMs(REST_SECONDS * 1000, runId);
         if (!restOk) return;

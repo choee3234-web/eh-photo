@@ -516,8 +516,8 @@ export function FramePreview({
           onSwapCuts(st.slotIdx, dropIdx);
           setActiveCutIdx(dropIdx);
         }
-      } else {
-        // Simple tap/click on a slot toggles tap-to-swap
+      } else if (e.pointerType !== "touch") {
+        // Simple click on a slot toggles click-to-swap (mouse/desktop only; touch uses drag-only)
         if (selectedSwapIdx === null) {
           setSelectedSwapIdx(st.slotIdx);
         } else if (selectedSwapIdx === st.slotIdx) {
