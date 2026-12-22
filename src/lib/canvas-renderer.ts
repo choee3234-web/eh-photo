@@ -508,17 +508,17 @@ export async function renderCompositeToCanvas(
     })
   );
 
-  // Organic non-uniform Polaroid/Instax styles per cut (varied rotation, scale, thick edge)
+  // Classic thick-bottom Polaroid/Instax styles per cut (uniform bottom margin, varied subtle tilt/scale)
   const polaroidVariants: { angleDeg: number; scale: number; thickSide: "bottom" | "right" | "left" }[] = [
-    { angleDeg: -2.8, scale: 0.94, thickSide: "right" },
+    { angleDeg: -2.8, scale: 0.94, thickSide: "bottom" },
     { angleDeg: 2.3, scale: 0.97, thickSide: "bottom" },
-    { angleDeg: -1.6, scale: 0.91, thickSide: "left" },
-    { angleDeg: 3.1, scale: 0.96, thickSide: "right" },
+    { angleDeg: -1.6, scale: 0.91, thickSide: "bottom" },
+    { angleDeg: 3.1, scale: 0.96, thickSide: "bottom" },
     { angleDeg: -2.2, scale: 0.93, thickSide: "bottom" },
-    { angleDeg: 1.9, scale: 0.97, thickSide: "left" },
-    { angleDeg: -3.0, scale: 0.92, thickSide: "right" },
+    { angleDeg: 1.9, scale: 0.97, thickSide: "bottom" },
+    { angleDeg: -3.0, scale: 0.92, thickSide: "bottom" },
     { angleDeg: 2.5, scale: 0.95, thickSide: "bottom" },
-    { angleDeg: -1.4, scale: 0.96, thickSide: "left" },
+    { angleDeg: -1.4, scale: 0.96, thickSide: "bottom" },
   ];
 
   // Tight overlapping Polaroid collage variants matching reference #3
@@ -892,7 +892,10 @@ export async function renderCompositeToCanvas(
         : dims.width - dims.paddingX * 2 - (logoImg ? logoWidth * 2 + 28 : 0);
 
   if (hasCaption) {
-    ctx.font = `700 ${layout === "strip" ? 54 : layout === "diagonal2" ? 48 : 58}px ${captionFont.fontFamily}`;
+    // Give flowing script fonts slightly larger draw size for balanced optical weight
+    const captionBaseSize = layout === "strip" ? 54 : layout === "diagonal2" ? 48 : 58;
+    const captionSize = captionFontId === "script" ? Math.round(captionBaseSize * 1.24) : captionBaseSize;
+    ctx.font = `${captionFontId === "script" ? "400" : "700"} ${captionSize}px ${captionFont.fontFamily}`;
     drawLegibleText(
       ctx,
       trimmedCaption,
@@ -955,6 +958,15 @@ export interface CompositeExportResult {
 export async function renderCompositeToBlob(
   options: CompositeRenderOptions
 ): Promise<CompositeExportResult> {
+  // Ensure self-hosted custom fonts (e.g. Great Vibes) are ready before drawing final PNG
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Proceed with fallback font if font readiness rejects
+    }
+  }
+
   let lastError: unknown = null;
   for (const scale of EXPORT_SCALE_STEPS) {
     const canvas = document.createElement("canvas");

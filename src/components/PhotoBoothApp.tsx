@@ -571,7 +571,8 @@ export function PhotoBoothApp() {
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    // Keep object URL alive long enough for iOS/Android mobile download managers to finish reading
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
   const handleSaveImage = async () => {
