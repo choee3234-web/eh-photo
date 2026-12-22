@@ -273,3 +273,22 @@
   width: min(92dvh, 88vw);
   height: min(92dvh, 88vw);
 }
+
+/* Mouse/trackpad devices (laptop, MacBook, desktop) vs touch/mobile devices */
+.mouse-only-flex {
+  display: none;
+}
+
+.touch-only-block {
+  display: block;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mouse-only-flex {
+    display: flex;
+  }
+
+  .touch-only-block {
+    display: none;
+  }
+}

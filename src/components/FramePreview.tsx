@@ -595,46 +595,51 @@ export function FramePreview({
           </div>
         </div>
 
-        {/* Minimal mode switch only */}
+        {/* Mode switch: mouse/trackpad devices only; touch/mobile devices show compact hint */}
         {onChangeCutFraming && (
-          <div className="mt-4 flex items-center justify-center">
-            <div className="inline-flex items-center rounded-full border border-white/15 bg-zinc-900/90 p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => {
-                  setEditMode("swap");
-                  setSelectedSwapIdx(null);
-                }}
-                aria-pressed={editMode === "swap"}
-                className={cn(
-                  "flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition-all",
-                  editMode === "swap"
-                    ? "bg-white text-zinc-950"
-                    : "text-zinc-300 hover:text-white"
-                )}
-              >
-                <ArrowLeftRight className="size-3" />
-                순서 변경
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditMode("pan");
-                  setSelectedSwapIdx(null);
-                }}
-                aria-pressed={editMode === "pan"}
-                className={cn(
-                  "flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition-all",
-                  editMode === "pan"
-                    ? "bg-white text-zinc-950"
-                    : "text-zinc-300 hover:text-white"
-                )}
-              >
-                <Move className="size-3" />
-                위치/확대
-              </button>
+          <>
+            <div className="mouse-only-flex mt-4 items-center justify-center">
+              <div className="inline-flex items-center rounded-full border border-white/15 bg-zinc-900/90 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditMode("swap");
+                    setSelectedSwapIdx(null);
+                  }}
+                  aria-pressed={editMode === "swap"}
+                  className={cn(
+                    "flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition-all",
+                    editMode === "swap"
+                      ? "bg-white text-zinc-950"
+                      : "text-zinc-300 hover:text-white"
+                  )}
+                >
+                  <ArrowLeftRight className="size-3" />
+                  순서 변경
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditMode("pan");
+                    setSelectedSwapIdx(null);
+                  }}
+                  aria-pressed={editMode === "pan"}
+                  className={cn(
+                    "flex items-center gap-1 rounded-full px-3 py-1 font-semibold transition-all",
+                    editMode === "pan"
+                      ? "bg-white text-zinc-950"
+                      : "text-zinc-300 hover:text-white"
+                  )}
+                >
+                  <Move className="size-3" />
+                  위치/확대
+                </button>
+              </div>
             </div>
-          </div>
+            <p className="touch-only-block mt-3 text-center text-[11px] tracking-tight text-zinc-400">
+              드래그하여 사진 순서 변경, 크기 조정 가능
+            </p>
+          </>
         )}
       </div>
     </div>
