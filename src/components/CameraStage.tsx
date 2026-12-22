@@ -567,8 +567,8 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
         logoLeftPct = 50;
         logoTopPct = (dims.paddingTop * 0.52) / dims.height;
       } else if (layout === "diagonal2") {
-        logoHeightPct = (dims.slotHeight * 0.095) / dims.height;
-        logoLeftPct = ((dims.paddingX + dims.slotWidth / 2) / dims.width) * 100;
+        logoHeightPct = 117 / dims.height;
+        logoLeftPct = (((dims.width - dims.paddingX - dims.slotWidth) / 2) / dims.width) * 100;
         logoTopPct = (dims.paddingTop + dims.slotHeight + dims.gap + dims.slotHeight * 0.5) / dims.height;
       } else if (layout === "grid3x3") {
         logoHeightPct = (dims.footerHeight * 0.46) / dims.height;

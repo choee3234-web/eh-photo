@@ -136,11 +136,11 @@ export function getCompositeDimensions(layout: LayoutType): CompositeDimensions 
   if (layout === "diagonal2") {
     const width = 1800;
     const height = 2700;
-    const paddingX = 88;
-    const paddingTop = 96;
-    const gap = 48;
-    const footerHeight = 96;
-    const slotWidth = Math.floor((width - paddingX * 2 - gap) / 2);
+    const paddingX = 156;
+    const paddingTop = 164;
+    const gap = 120;
+    const footerHeight = 178;
+    const slotWidth = 856;
     const slotHeight = Math.floor((height - paddingTop - footerHeight - gap) / 2);
 
     return {
@@ -249,7 +249,7 @@ export function getSlotRects(layout: LayoutType, dims: CompositeDimensions): Slo
         h: dims.slotHeight,
       },
       {
-        x: dims.paddingX + dims.slotWidth + dims.gap,
+        x: dims.width - dims.paddingX - dims.slotWidth,
         y: dims.paddingTop + dims.slotHeight + dims.gap,
         w: dims.slotWidth,
         h: dims.slotHeight,
@@ -362,7 +362,7 @@ export function getDefaultTextPositions(
   hasDate: boolean
 ): { captionPos: NormalizedPoint; datePos: NormalizedPoint } {
   if (layout === "diagonal2") {
-    const cx = (dims.paddingX + dims.slotWidth + dims.gap + dims.slotWidth / 2) / dims.width;
+    const cx = (dims.paddingX + dims.slotWidth + dims.width) / 2 / dims.width;
     const topY = dims.paddingTop;
     const h = dims.slotHeight;
     if (hasCaption && hasDate) {
@@ -841,10 +841,10 @@ export async function renderCompositeToCanvas(
       logoCenterX = dims.width / 2;
       logoCenterY = Math.round(dims.paddingTop * 0.52);
     } else if (layout === "diagonal2") {
-      // Bottom-left empty space: untouched per user request (perfect size)
-      const zoneX = dims.paddingX + dims.slotWidth / 2;
+      // Bottom-left empty space: keep exact logo size unchanged
+      const zoneX = Math.round((dims.width - dims.paddingX - dims.slotWidth) / 2);
       const zoneY = dims.paddingTop + dims.slotHeight + dims.gap;
-      logoHeight = Math.round(dims.slotHeight * 0.095);
+      logoHeight = 117;
       logoCenterX = zoneX;
       logoCenterY = zoneY + Math.round(dims.slotHeight * 0.5);
     } else if (layout === "grid3x3") {
@@ -895,7 +895,7 @@ export async function renderCompositeToCanvas(
     captionPosition || layout === "rows3" || layout === "hero3"
       ? dims.width - dims.paddingX * 2
       : layout === "diagonal2"
-        ? dims.slotWidth - 36
+        ? dims.width - dims.paddingX - dims.slotWidth - 72
         : dims.width - dims.paddingX * 2 - (logoImg ? logoWidth * 2 + 28 : 0);
 
   if (hasCaption) {

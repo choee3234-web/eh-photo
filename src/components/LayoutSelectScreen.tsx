@@ -92,15 +92,12 @@ function MinimalFrameCutout({ layout, active }: { layout: LayoutType; active: bo
   // 4. 2 staggered diagonal cuts (logo bottom-left)
   if (layout === "diagonal2") {
     return (
-      <div className={cn(frameClasses, "h-44 w-[132px] sm:h-52 sm:w-[154px] p-2.5")}>
-        <div className="grid flex-1 grid-cols-2 grid-rows-2 gap-2">
-          <div className="bg-zinc-100" />
-          <div />
-          <div className="flex items-center justify-center">
-            <FrameLogoMark className="size-4 sm:size-5" />
-          </div>
-          <div className="bg-zinc-100" />
+      <div className={cn(frameClasses, "h-44 w-[132px] sm:h-52 sm:w-[154px]")}>
+        <div className="absolute left-[8.7%] top-[6.1%] h-[41.4%] w-[47.6%] bg-zinc-100" />
+        <div className="absolute left-0 top-[52%] flex h-[41.4%] w-[43.8%] items-center justify-center">
+          <FrameLogoMark className="size-4 sm:size-5" />
         </div>
+        <div className="absolute left-[43.8%] top-[52%] h-[41.4%] w-[47.6%] bg-zinc-100" />
       </div>
     );
   }
