@@ -8,6 +8,19 @@ import {
 } from "./photobooth";
 
 let cachedFilterSupport: boolean | null = null;
+let fallbackFilterCanvas: HTMLCanvasElement | null = null;
+
+function getFallbackFilterCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  if (!fallbackFilterCanvas) {
+    fallbackFilterCanvas = document.createElement("canvas");
+  }
+  const w = Math.max(1, Math.round(width));
+  const h = Math.max(1, Math.round(height));
+  if (fallbackFilterCanvas.width !== w) fallbackFilterCanvas.width = w;
+  if (fallbackFilterCanvas.height !== h) fallbackFilterCanvas.height = h;
+  return fallbackFilterCanvas;
+}
 
 /**
  * Detects real ctx.filter support (some older WebKit/iOS browsers ignore it silently).
@@ -197,14 +210,19 @@ function drawFilterOverlay(
   dh: number,
   filterId: FilterId,
   monochrome: boolean,
-  monochromeIntensity: number
+  monochromeIntensity: number,
+  radius: number = 0
 ): void {
   const t = monochrome ? Math.max(0, Math.min(100, monochromeIntensity)) / 100 : 0;
   if (filterId === "original" && t <= 0) return;
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(dx, dy, dw, dh);
+  if (radius > 0) {
+    ctx.roundRect(dx, dy, dw, dh, radius);
+  } else {
+    ctx.rect(dx, dy, dw, dh);
+  }
   ctx.clip();
 
   if (t > 0) {
@@ -326,6 +344,33 @@ export function drawFilteredMedia(
     .filter(Boolean)
     .join(" ") || "none";
   const canUseFilter = supportsCanvasFilter();
+  const needsPixelFallback =
+    !canUseFilter &&
+    (filterId !== "original" || (monochrome && monochromeIntensity > 0) || hasAdjustments(adjustments));
+
+  let filteredOffscreen: HTMLCanvasElement | null = null;
+  if (needsPixelFallback) {
+    const offscreen = getFallbackFilterCanvas(dw, dh);
+    const octx = offscreen?.getContext("2d", { willReadFrequently: true });
+    if (offscreen && octx) {
+      octx.clearRect(0, 0, offscreen.width, offscreen.height);
+      octx.imageSmoothingEnabled = true;
+      octx.imageSmoothingQuality = "high";
+      octx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, offscreen.width, offscreen.height);
+      applyPixelFilterFallback(
+        octx,
+        0,
+        0,
+        offscreen.width,
+        offscreen.height,
+        filterId,
+        monochrome,
+        monochromeIntensity,
+        adjustments
+      );
+      filteredOffscreen = offscreen;
+    }
+  }
 
   ctx.save();
   // High-quality resampling when scaling the source into the output slot
@@ -345,32 +390,19 @@ export function drawFilteredMedia(
     ctx.translate(dx, dy);
   }
 
-  if (canUseFilter && activeCssFilter !== "none") {
-    ctx.filter = activeCssFilter;
+  if (filteredOffscreen) {
+    ctx.filter = "none";
+    ctx.drawImage(filteredOffscreen, 0, 0, filteredOffscreen.width, filteredOffscreen.height, 0, 0, dw, dh);
   } else {
+    if (canUseFilter && activeCssFilter !== "none") {
+      ctx.filter = activeCssFilter;
+    } else {
+      ctx.filter = "none";
+    }
+    ctx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, dw, dh);
     ctx.filter = "none";
   }
-
-  ctx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, dw, dh);
-  ctx.filter = "none";
   ctx.restore();
 
-  if (
-    !canUseFilter &&
-    (filterId !== "original" || (monochrome && monochromeIntensity > 0) || hasAdjustments(adjustments))
-  ) {
-    applyPixelFilterFallback(
-      ctx,
-      dx,
-      dy,
-      dw,
-      dh,
-      filterId,
-      monochrome,
-      monochromeIntensity,
-      adjustments
-    );
-  }
-
-  drawFilterOverlay(ctx, dx, dy, dw, dh, filterId, monochrome, monochromeIntensity);
+  drawFilterOverlay(ctx, dx, dy, dw, dh, filterId, monochrome, monochromeIntensity, radius);
 }
