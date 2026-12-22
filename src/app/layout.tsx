@@ -14,10 +14,10 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "셀프 포토부스 ｜biiou-photo",
-  description: "biiou-photo 스튜디오 링크를 눌러 접속하세요.",
+  description: "스튜디오 링크를 눌러 접속하세요.",
   openGraph: {
     title: "셀프 포토부스 ｜biiou-photo",
-    description: "biiou-photo 스튜디오 링크를 눌러 접속하세요.",
+    description: "스튜디오 링크를 눌러 접속하세요.",
     url: "https://biiouphoto.vercel.app",
     siteName: "biiou-photo",
   },
