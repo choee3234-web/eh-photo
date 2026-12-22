@@ -16,11 +16,13 @@ import {
   type CaptionColorId,
   type CaptionFontId,
   type CapturedPhoto,
+  clampFraming,
   DEFAULT_FRAMING,
   type DesignFrameId,
   type FilterId,
   type FrameColorId,
   getCutCount,
+  isDefaultFraming,
   type LayoutType,
   MAX_FRAMING_SCALE,
   MIN_FRAMING_SCALE,
@@ -108,10 +110,38 @@ export function FramePreview({
   const slotRects = getSlotRects(layout, dims);
   const safeActiveCutIdx = activeCutIdx < totalCuts ? activeCutIdx : 0;
 
+  // Cache natural aspect ratios of captured photos for accurate framing clamp
+  const photoAspectsRef = React.useRef<Map<string, number>>(new Map());
+  React.useEffect(() => {
+    let active = true;
+    for (const photo of photos) {
+      if (!photo || photoAspectsRef.current.has(photo.rawDataUrl)) continue;
+      const img = new Image();
+      img.onload = () => {
+        if (!active) return;
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (w > 0 && h > 0) {
+          photoAspectsRef.current.set(photo.rawDataUrl, w / h);
+        }
+      };
+      img.src = photo.rawDataUrl;
+    }
+    return () => {
+      active = false;
+    };
+  }, [photos]);
+
   // Pointer gesture tracking refs
   const pinchStateRef = React.useRef<{
     slotIdx: number;
     startDist: number;
+    startMidX: number;
+    startMidY: number;
+    slotCenterX: number;
+    slotCenterY: number;
+    slotPxW: number;
+    slotPxH: number;
     startFraming: PhotoFraming;
   } | null>(null);
   const cutSwapDragRef = React.useRef<{
@@ -187,26 +217,49 @@ export function FramePreview({
   const clampScale = (val: number) =>
     Math.min(MAX_FRAMING_SCALE, Math.max(MIN_FRAMING_SCALE, Number(val.toFixed(2))));
 
+  const getClampedFramingForSlot = React.useCallback(
+    (slotIdx: number, framing: PhotoFraming): PhotoFraming => {
+      const slot = slotRects[slotIdx];
+      const slotAspect = slot && slot.h > 0 ? slot.w / slot.h : 1;
+      const photo = photos[slotIdx];
+      const srcAspect = photo ? (photoAspectsRef.current.get(photo.rawDataUrl) ?? slotAspect) : slotAspect;
+      return clampFraming(framing, srcAspect, slotAspect);
+    },
+    [photos, slotRects]
+  );
+
+  const emitCutFraming = React.useCallback(
+    (slotIdx: number, next: PhotoFraming) => {
+      if (!onChangeCutFraming) return;
+      const clamped = getClampedFramingForSlot(slotIdx, next);
+      onChangeCutFraming(slotIdx, isDefaultFraming(clamped) ? null : clamped);
+    },
+    [getClampedFramingForSlot, onChangeCutFraming]
+  );
+
   const handleCutZoomStep = React.useCallback(
     (delta: number, targetIdx?: number) => {
       if (!onChangeCutFraming) return;
       const idx = targetIdx !== undefined ? targetIdx : safeActiveCutIdx;
       const photo = photos[idx];
       if (!photo) return;
-      const current = photo.framing ?? DEFAULT_FRAMING;
+      const current = getClampedFramingForSlot(idx, photo.framing ?? DEFAULT_FRAMING);
       const nextScale = clampScale(current.scale + delta);
-      if (nextScale <= MIN_FRAMING_SCALE) {
+      const scaleRatio = nextScale / current.scale;
+      const next = getClampedFramingForSlot(idx, {
+        scale: nextScale,
+        offsetX: current.offsetX * scaleRatio,
+        offsetY: current.offsetY * scaleRatio,
+      });
+      if (isDefaultFraming(next)) {
         onChangeCutFraming(idx, null);
       } else {
         setEditMode("pan");
         setSelectedSwapIdx(null);
-        onChangeCutFraming(idx, {
-          ...current,
-          scale: nextScale,
-        });
+        onChangeCutFraming(idx, next);
       }
     },
-    [onChangeCutFraming, photos, safeActiveCutIdx]
+    [getClampedFramingForSlot, onChangeCutFraming, photos, safeActiveCutIdx]
   );
 
   // Keyboard +/- zoom for laptop/desktop (ignores typing inside caption/input fields)
@@ -257,18 +310,38 @@ export function FramePreview({
   const handlePreviewTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!onChangeCutFraming) return;
     if (e.touches.length === 2) {
-      const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
-      const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-      const hitIdx = hitTestSlot(midX, midY) ?? safeActiveCutIdx;
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const midX = (t0.clientX + t1.clientX) / 2;
+      const midY = (t0.clientY + t1.clientY) / 2;
+      const hitIdx =
+        hitTestSlot(midX, midY) ??
+        hitTestSlot(t0.clientX, t0.clientY) ??
+        hitTestSlot(t1.clientX, t1.clientY) ??
+        safeActiveCutIdx;
       const targetPhoto = photos[hitIdx];
-      if (!targetPhoto) return;
+      const canvasRect = canvasRef.current?.getBoundingClientRect();
+      const s = slotRects[hitIdx];
+      if (!targetPhoto || !canvasRect || !s || canvasRect.width <= 0 || canvasRect.height <= 0) {
+        return;
+      }
       setActiveCutIdx(hitIdx);
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const slotPxW = Math.max(1, (s.w / dims.width) * canvasRect.width);
+      const slotPxH = Math.max(1, (s.h / dims.height) * canvasRect.height);
+      const slotCenterX = canvasRect.left + (s.x / dims.width) * canvasRect.width + slotPxW / 2;
+      const slotCenterY = canvasRect.top + (s.y / dims.height) * canvasRect.height + slotPxH / 2;
+      const dx = t0.clientX - t1.clientX;
+      const dy = t0.clientY - t1.clientY;
       pinchStateRef.current = {
         slotIdx: hitIdx,
         startDist: Math.max(10, Math.hypot(dx, dy)),
-        startFraming: targetPhoto.framing ?? DEFAULT_FRAMING,
+        startMidX: midX,
+        startMidY: midY,
+        slotCenterX,
+        slotCenterY,
+        slotPxW,
+        slotPxH,
+        startFraming: getClampedFramingForSlot(hitIdx, targetPhoto.framing ?? DEFAULT_FRAMING),
       };
       cutSwapDragRef.current = null;
       cutPanStateRef.current = null;
@@ -276,27 +349,52 @@ export function FramePreview({
       setIsDraggingCut(false);
       setDragSourceIdx(null);
       setDragTargetIdx(null);
+      setSelectedSwapIdx(null);
+      setTouchedCutIdx(null);
     }
   };
 
   const handlePreviewTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     if (!onChangeCutFraming) return;
     if (e.touches.length === 2 && pinchStateRef.current) {
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dx = t0.clientX - t1.clientX;
+      const dy = t0.clientY - t1.clientY;
       const dist = Math.hypot(dx, dy);
-      const { slotIdx, startDist, startFraming } = pinchStateRef.current;
+      const midX = (t0.clientX + t1.clientX) / 2;
+      const midY = (t0.clientY + t1.clientY) / 2;
+      const {
+        slotIdx,
+        startDist,
+        startMidX,
+        startMidY,
+        slotCenterX,
+        slotCenterY,
+        slotPxW,
+        slotPxH,
+        startFraming,
+      } = pinchStateRef.current;
+
       const nextScale = clampScale((dist / startDist) * startFraming.scale);
-      if (nextScale <= MIN_FRAMING_SCALE) {
-        onChangeCutFraming(slotIdx, null);
-      } else {
-        onChangeCutFraming(slotIdx, { ...startFraming, scale: nextScale });
-      }
+      const scaleRatio = nextScale / startFraming.scale;
+      const u0 = (startMidX - slotCenterX) / slotPxW;
+      const v0 = (startMidY - slotCenterY) / slotPxH;
+      const u1 = (midX - slotCenterX) / slotPxW;
+      const v1 = (midY - slotCenterY) / slotPxH;
+
+      emitCutFraming(slotIdx, {
+        scale: nextScale,
+        offsetX: u1 - (u0 - startFraming.offsetX) * scaleRatio,
+        offsetY: v1 - (v0 - startFraming.offsetY) * scaleRatio,
+      });
     }
   };
 
-  const handlePreviewTouchEnd = () => {
-    pinchStateRef.current = null;
+  const handlePreviewTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchStateRef.current = null;
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -335,7 +433,7 @@ export function FramePreview({
           startY: e.clientY,
           slotPxW: Math.max(1, (s.w / dims.width) * rect.width),
           slotPxH: Math.max(1, (s.h / dims.height) * rect.height),
-          startFraming: photos[hitIdx]?.framing ?? DEFAULT_FRAMING,
+          startFraming: getClampedFramingForSlot(hitIdx, photos[hitIdx]?.framing ?? DEFAULT_FRAMING),
         };
         e.currentTarget.setPointerCapture(e.pointerId);
       }
@@ -381,7 +479,7 @@ export function FramePreview({
       const dx = e.clientX - st.startX;
       const dy = e.clientY - st.startY;
       if (Math.hypot(dx, dy) >= 4) {
-        onChangeCutFraming(st.slotIdx, {
+        emitCutFraming(st.slotIdx, {
           scale: st.startFraming.scale,
           offsetX: st.startFraming.offsetX + dx / st.slotPxW,
           offsetY: st.startFraming.offsetY + dy / st.slotPxH,
@@ -514,6 +612,7 @@ export function FramePreview({
             onTouchStart={handlePreviewTouchStart}
             onTouchMove={handlePreviewTouchMove}
             onTouchEnd={handlePreviewTouchEnd}
+            onTouchCancel={handlePreviewTouchEnd}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishPointerInteraction}
@@ -637,7 +736,7 @@ export function FramePreview({
               </div>
             </div>
             <p className="touch-only-block mt-3 text-center text-[11px] tracking-tight text-zinc-400">
-              드래그하여 사진 순서 변경, 크기 조정 가능
+              드래그하여 사진 순서 변경 및 터치하여 크기 조정 가능
             </p>
           </>
         )}
