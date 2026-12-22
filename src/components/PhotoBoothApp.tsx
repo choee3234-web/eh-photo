@@ -63,6 +63,8 @@ import {
   type CapturedPhoto,
   type PhotoFraming,
   DEFAULT_PHOTO_ADJUSTMENTS,
+  DESIGN_FRAMES,
+  type DesignFrameId,
   FILTERS,
   type FilterId,
   formatDateStamp,
@@ -119,6 +121,7 @@ export function PhotoBoothApp() {
   const [lightsOn, setLightsOn] = React.useState<boolean>(true);
   const [useBackdropAsFrame, setUseBackdropAsFrame] = React.useState<boolean>(false);
   const [frameColorId, setFrameColorId] = React.useState<FrameColorId>("black");
+  const [designFrameId, setDesignFrameId] = React.useState<DesignFrameId | null>(null);
   const [captureFilterId, setCaptureFilterId] = React.useState<FilterId>("original");
   const [faceEffects, setFaceEffects] = React.useState<FaceEffectsConfig>(DEFAULT_FACE_EFFECTS);
 
@@ -153,6 +156,7 @@ export function PhotoBoothApp() {
   const [isSaving, setIsSaving] = React.useState(false);
   const [toastMessage, setToastMessage] = React.useState<string | null>(null);
   const [retakeConfirmOpen, setRetakeConfirmOpen] = React.useState(false);
+  const [homeConfirmOpen, setHomeConfirmOpen] = React.useState(false);
 
   const totalCuts = getCutCount(layout);
 
@@ -259,6 +263,13 @@ export function PhotoBoothApp() {
     setScreen("intro");
   };
 
+  const handleGoToLayout = () => {
+    cancelSequence();
+    setResultMonochrome(false);
+    setPhotos(createEmptySlots(totalCuts));
+    setScreen("layout");
+  };
+
   const handleStartFromLayout = () => {
     const count = getCutCount(layout);
     cancelSequence();
@@ -271,6 +282,7 @@ export function PhotoBoothApp() {
     if (id === "custom" && !customBackdropUrl) return;
     setSelectedBackdropId(id);
     setUseBackdropAsFrame(true);
+    setDesignFrameId(null);
   };
 
   const handleTriggerCustomBackdropUpload = () => {
@@ -324,10 +336,16 @@ export function PhotoBoothApp() {
   const handleSelectFrameColor = (id: FrameColorId) => {
     setFrameColorId(id);
     setUseBackdropAsFrame(false);
+    setDesignFrameId(null);
     if (id === "black" || id === "white") {
       setSelectedBackdropId(null);
       setBaseScreenTheme(id);
     }
+  };
+
+  const handleSelectDesignFrame = (id: DesignFrameId) => {
+    setDesignFrameId((prev) => (prev === id ? null : id));
+    setUseBackdropAsFrame(false);
   };
 
   const handleStartSequence = async () => {
@@ -432,6 +450,27 @@ export function PhotoBoothApp() {
     });
   };
 
+  const handleSelectResultFilter = (id: FilterId) => {
+    setCaptureFilterId(id);
+    if (id === "film") {
+      setPhotos((prev) => prev.map((p) => (p ? { ...p, polaroid: true } : p)));
+    } else {
+      // Polaroid border applies only when Film filter is selected
+      setPhotos((prev) => prev.map((p) => (p ? { ...p, polaroid: false } : p)));
+    }
+  };
+
+  const handleToggleCutPolaroid = (idx: number) => {
+    setPhotos((prev) =>
+      prev.map((p, i) => (i === idx && p ? { ...p, polaroid: !p.polaroid } : p))
+    );
+  };
+
+  const handleToggleAllPolaroid = () => {
+    const anyOn = photos.some((p) => Boolean(p?.polaroid));
+    setPhotos((prev) => prev.map((p) => (p ? { ...p, polaroid: !anyOn } : p)));
+  };
+
   const handleChangeCutFraming = (index: number, framing: PhotoFraming | null) => {
     setPhotos((prev) => {
       const target = prev[index];
@@ -481,6 +520,7 @@ export function PhotoBoothApp() {
       frameColorId,
       frameBackdropId: activeFrameBackdropId,
       customBackdropUrl,
+      designFrameId,
       filterId: captureFilterId,
       monochrome: resultMonochrome,
       monochromeIntensity: resultMonochromeIntensity,
@@ -505,6 +545,7 @@ export function PhotoBoothApp() {
     frameColorId,
     activeFrameBackdropId,
     customBackdropUrl,
+    designFrameId,
     captureFilterId,
     resultMonochrome,
     resultMonochromeIntensity,
@@ -624,11 +665,11 @@ export function PhotoBoothApp() {
           <img
             src={BRAND_LOGO_URL}
             alt="biiou-photo 로고"
-            className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 object-contain brightness-0 invert rotate-[24deg]"
+            className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 object-contain brightness-0 invert rotate-[24deg]"
           />
         </div>
 
-        <h1 className="font-script text-3xl sm:text-4xl tracking-wide text-white whitespace-nowrap drop-shadow-[0_0_18px_rgba(255,255,255,0.22)]">
+        <h1 className="font-script text-4xl sm:text-5xl font-normal tracking-normal text-white whitespace-nowrap leading-none drop-shadow-[0_0_18px_rgba(255,255,255,0.22)]">
           biiou-photo
         </h1>
 
@@ -638,7 +679,13 @@ export function PhotoBoothApp() {
             variant="ghost"
             size="sm"
             disabled={isBusy}
-            onClick={handleGoHome}
+            onClick={() => {
+              if (screen === "result") {
+                setHomeConfirmOpen(true);
+              } else {
+                handleGoHome();
+              }
+            }}
             className="rounded-full text-zinc-300 hover:bg-white/10 hover:text-white text-xs sm:text-sm px-3"
           >
             처음으로
@@ -857,27 +904,9 @@ export function PhotoBoothApp() {
               }
             />
 
-            {/* CENTER PiP frame: live camera screen inside selected backdrop / black / white */}
-            <div
-              className={cn(
-                "relative min-w-0 flex-1 overflow-hidden rounded-none p-3.5 sm:p-6 md:p-7 transition-colors duration-300 ring-1",
-                activeBackdrop
-                  ? "ring-white/20"
-                  : baseScreenTheme === "white"
-                    ? "bg-white ring-black/10"
-                    : "bg-black ring-white/15"
-              )}
-              style={
-                activeBackdrop
-                  ? {
-                      backgroundImage: `url(${activeBackdrop.imageUrl})`,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
-                    }
-                  : undefined
-              }
-            >
-              <div className="relative z-10">
+            {/* CENTER booth stage: exact proportional composite frame centered inside pure black booth */}
+            <div className="relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-black p-2 sm:p-4">
+              <div className="relative z-10 w-full">
                 <CameraStage
                   ref={cameraRef}
                   filterId="original"
@@ -977,12 +1006,11 @@ export function PhotoBoothApp() {
               frameColorId={frameColorId}
               frameBackdropId={activeFrameBackdropId}
               customBackdropUrl={customBackdropUrl}
+              designFrameId={designFrameId}
               filterId={captureFilterId}
               monochrome={resultMonochrome}
               monochromeIntensity={resultMonochromeIntensity}
               adjustments={photoAdjustments}
-              onToggleMonochrome={() => setResultMonochrome((prev) => !prev)}
-              onChangeMonochromeIntensity={setResultMonochromeIntensity}
               caption={caption}
               captionFontId={captionFontId}
               captionColorId={captionColorId}
@@ -1095,56 +1123,132 @@ export function PhotoBoothApp() {
               </div>
             </div>
 
-            {/* Frame solid colors (circle swatches only) */}
-            <div className="space-y-2">
-              <span className="text-xs font-semibold text-zinc-400">단색 프레임</span>
-              <div className="flex flex-wrap items-center gap-2.5 py-0.5">
-                {FRAME_COLORS.map((color) => {
-                  const active = !useBackdropAsFrame && frameColorId === color.id;
-                  const isDark = color.id === "black";
-                  return (
-                    <button
-                      key={color.id}
-                      type="button"
-                      onClick={() => handleSelectFrameColor(color.id)}
-                      aria-label={`${color.label} 프레임 선택`}
-                      title={color.label}
-                      className={cn(
-                        "relative flex size-9 shrink-0 items-center justify-center rounded-full transition-all",
-                        active
-                          ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
-                          : "opacity-85 ring-1 ring-white/25 hover:opacity-100"
-                      )}
-                      style={{ backgroundColor: color.swatch }}
-                    >
-                      {active && (
-                        <Check
-                          className={cn(
-                            "size-4 stroke-[2.5]",
-                            isDark ? "text-white" : "text-zinc-900"
-                          )}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
+            {/* Frame solid colors + 3 design frames (배경지 left completely untouched) */}
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-zinc-400">단색 프레임</span>
+                <div className="flex flex-wrap items-center gap-2.5 py-0.5">
+                  {FRAME_COLORS.map((color) => {
+                    const active = !useBackdropAsFrame && !designFrameId && frameColorId === color.id;
+                    const isDark = color.id === "black";
+                    return (
+                      <button
+                        key={color.id}
+                        type="button"
+                        onClick={() => handleSelectFrameColor(color.id)}
+                        aria-label={`${color.label} 프레임 선택`}
+                        title={color.label}
+                        className={cn(
+                          "relative flex size-9 shrink-0 items-center justify-center rounded-full transition-all",
+                          active
+                            ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                            : "opacity-85 ring-1 ring-white/25 hover:opacity-100"
+                        )}
+                        style={{ backgroundColor: color.swatch }}
+                      >
+                        {active && (
+                          <Check
+                            className={cn(
+                              "size-4 stroke-[2.5]",
+                              isDark ? "text-white" : "text-zinc-900"
+                            )}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-xs font-semibold text-zinc-400">디자인 프레임</span>
+                <div className="flex flex-wrap items-center gap-2.5 py-0.5">
+                  {DESIGN_FRAMES.map((frame) => {
+                    const active = !useBackdropAsFrame && designFrameId === frame.id;
+                    return (
+                      <button
+                        key={frame.id}
+                        type="button"
+                        onClick={() => handleSelectDesignFrame(frame.id)}
+                        aria-label={`${frame.label} 디자인 프레임 선택`}
+                        aria-pressed={active}
+                        title={frame.label}
+                        className={cn(
+                          "relative flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full transition-all",
+                          active
+                            ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-zinc-950"
+                            : "opacity-90 ring-1 ring-white/25 hover:opacity-100 hover:scale-105"
+                        )}
+                        style={{ backgroundColor: frame.background }}
+                      >
+                        {/* Crisp miniature icon reflecting each reference design frame */}
+                        {frame.id === "film-strip" && (
+                          <svg viewBox="0 0 36 36" className="h-full w-full" aria-hidden="true">
+                            <rect x="0" y="0" width="36" height="36" fill="#09090b" />
+                            <rect x="10" y="3" width="16" height="13" fill="#ffffff" />
+                            <rect x="10" y="20" width="16" height="13" fill="#ffffff" />
+                            <rect x="3" y="4" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                            <rect x="3" y="12" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                            <rect x="3" y="20" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                            <rect x="3" y="28" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                            <rect x="29.5" y="4" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                            <rect x="29.5" y="12" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                            <rect x="29.5" y="20" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                            <rect x="29.5" y="28" width="3.5" height="4" rx="0.8" fill="#f5f1e8" />
+                          </svg>
+                        )}
+                        {frame.id === "contact-sheet" && (
+                          <svg viewBox="0 0 36 36" className="h-full w-full" aria-hidden="true">
+                            <rect x="0" y="0" width="36" height="36" fill="#050506" />
+                            <rect x="5" y="6" width="11" height="11" fill="#ffffff" />
+                            <rect x="20" y="6" width="11" height="11" fill="#ffffff" />
+                            <rect x="5" y="20" width="11" height="11" fill="#ffffff" />
+                            <rect x="20" y="20" width="11" height="11" fill="#ffffff" />
+                            <rect x="17.2" y="8" width="1.4" height="3" fill="#e4e4e7" />
+                            <rect x="17.2" y="24" width="1.4" height="3" fill="#e4e4e7" />
+                            <rect x="2" y="10" width="1.4" height="3" fill="#e4e4e7" />
+                            <rect x="32.6" y="22" width="1.4" height="3" fill="#e4e4e7" />
+                          </svg>
+                        )}
+                        {frame.id === "polaroid-collage" && (
+                          <svg viewBox="0 0 36 36" className="h-full w-full" aria-hidden="true">
+                            <rect x="0" y="0" width="36" height="36" fill="#e4e4df" />
+                            <g transform="rotate(-7 13 15)">
+                              <rect x="5" y="6" width="14" height="18" fill="#ffffff" stroke="#d4d4d0" strokeWidth="0.6" />
+                              <rect x="6.5" y="7.5" width="11" height="12.5" fill="#27272a" />
+                            </g>
+                            <g transform="rotate(6 23 20)">
+                              <rect x="16" y="11" width="14" height="18" fill="#ffffff" stroke="#d4d4d0" strokeWidth="0.6" />
+                              <rect x="17.5" y="12.5" width="11" height="12.5" fill="#3f3f46" />
+                            </g>
+                          </svg>
+                        )}
+                        {active && (
+                          <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                            <Check className="size-4 text-white stroke-[2.8] drop-shadow" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            {/* Filter selection (Original / Warm / Cool text only) */}
-            <div className="space-y-2">
+            {/* Filter selection (Original / Warm / Cool / Film + B&W icon toggle) */}
+            <div className="space-y-2.5">
               <span className="flex items-center gap-1 text-xs font-semibold text-zinc-400">
                 <SlidersHorizontal className="size-3.5" />
                 필터
               </span>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {FILTERS.map((filter) => {
                   const active = captureFilterId === filter.id;
                   return (
                     <button
                       key={filter.id}
                       type="button"
-                      onClick={() => setCaptureFilterId(filter.id)}
+                      onClick={() => handleSelectResultFilter(filter.id)}
                       aria-pressed={active}
                       className={cn(
                         "rounded-full border px-3.5 py-1 text-xs font-medium transition-all",
@@ -1157,7 +1261,85 @@ export function PhotoBoothApp() {
                     </button>
                   );
                 })}
+
+                {/* B&W icon toggle moved inside the filter section */}
+                <button
+                  type="button"
+                  onClick={() => setResultMonochrome((prev) => !prev)}
+                  aria-label="흑백 전환"
+                  aria-pressed={resultMonochrome}
+                  title="흑백"
+                  className={cn(
+                    "flex size-7 items-center justify-center rounded-full border transition-all",
+                    resultMonochrome
+                      ? "border-white bg-white text-zinc-950 shadow-[0_0_14px_rgba(255,255,255,0.28)]"
+                      : "border-white/15 bg-white/5 text-zinc-300 hover:border-white/35 hover:text-white"
+                  )}
+                >
+                  <Contrast className="size-3.5" />
+                </button>
               </div>
+
+              {/* B&W intensity slider shown only when B&W is active */}
+              {resultMonochrome && (
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
+                  <span className="shrink-0 text-[11px] font-semibold text-zinc-300">
+                    흑백 강도
+                  </span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={resultMonochromeIntensity}
+                    onChange={(e) => setResultMonochromeIntensity(Number(e.target.value))}
+                    aria-label="흑백 강도"
+                    className="h-1.5 flex-1 cursor-pointer accent-white"
+                  />
+                  <span className="w-9 text-right font-mono text-[11px] tabular-nums text-white">
+                    {resultMonochromeIntensity}%
+                  </span>
+                </div>
+              )}
+
+              {/* Per-cut Polaroid border toggle: ONLY shown when Film filter is selected */}
+              {captureFilterId === "film" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-zinc-300 mr-1">
+                      폴라로이드 테두리
+                    </span>
+                    {photos.map((photo, idx) => {
+                      if (!photo) return null;
+                      const active = Boolean(photo.polaroid);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleToggleCutPolaroid(idx)}
+                          aria-label={`${idx + 1}번 사진 폴라로이드 테두리 ${active ? "끄기" : "켜기"}`}
+                          aria-pressed={active}
+                          className={cn(
+                            "flex size-6 items-center justify-center rounded-full border text-[11px] font-semibold transition-all",
+                            active
+                              ? "border-white bg-white text-zinc-950"
+                              : "border-white/20 bg-white/5 text-zinc-400 hover:border-white/40 hover:text-white"
+                          )}
+                        >
+                          {idx + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleAllPolaroid}
+                    className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-white/35 hover:text-white"
+                  >
+                    {photos.some((p) => Boolean(p?.polaroid)) ? "전체 끄기" : "전체 켜기"}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Minimal icon-only photo tone adjustments (brightness, contrast, saturation, warmth) */}
@@ -1596,6 +1778,40 @@ export function PhotoBoothApp() {
               className="bg-rose-500 text-white hover:bg-rose-400"
             >
               다시 촬영하기
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={homeConfirmOpen} onOpenChange={setHomeConfirmOpen}>
+        <DialogContent className="sm:max-w-sm border-white/15 bg-zinc-950 text-zinc-100">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-white">
+              처음으로 돌아가기
+            </DialogTitle>
+            <DialogDescription className="text-sm text-zinc-300 pt-1">
+              {photos.filter(Boolean).length || totalCuts}장의 사진은 되돌릴 수 없습니다.
+              처음으로 돌아가시겠습니까?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setHomeConfirmOpen(false)}
+              className="border-white/20 bg-white/5 text-white hover:bg-white/10"
+            >
+              취소
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setHomeConfirmOpen(false);
+                handleGoToLayout();
+              }}
+              className="bg-rose-500 text-white hover:bg-rose-400"
+            >
+              처음으로
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,20 +1,22 @@
 "use client";
 
 import * as React from "react";
-import { unlockAudio } from "@/lib/audio";
+import { playShutterSound, unlockAudio } from "@/lib/audio";
 
-export type IntroStage = "locked" | "welcome" | "done";
+export type IntroStage = "locked" | "closing" | "welcome" | "leaving";
 
 interface LensIntroProps {
   onEnter: () => void;
 }
 
-const WELCOME_DURATION_MS = 1450;
+const SHUTTER_CLOSE_MS = 220;
+const WELCOME_DURATION_MS = 1350;
 
 export function LensIntro({ onEnter }: LensIntroProps) {
-  const [stage, setStage] = React.useState<"locked" | "welcome" | "leaving">("locked");
+  const [stage, setStage] = React.useState<IntroStage>("locked");
   const [showPrompt, setShowPrompt] = React.useState(true);
-  const timerRef = React.useRef<number | null>(null);
+  const closeTimerRef = React.useRef<number | null>(null);
+  const welcomeTimerRef = React.useRef<number | null>(null);
   const leaveTimerRef = React.useRef<number | null>(null);
 
   React.useEffect(() => {
@@ -23,7 +25,8 @@ export function LensIntro({ onEnter }: LensIntroProps) {
     }, 2200);
     return () => {
       window.clearTimeout(promptTimer);
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+      if (welcomeTimerRef.current !== null) window.clearTimeout(welcomeTimerRef.current);
       if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
     };
   }, []);
@@ -31,14 +34,19 @@ export function LensIntro({ onEnter }: LensIntroProps) {
   const handleActivate = React.useCallback(() => {
     if (stage !== "locked") return;
     unlockAudio();
-    setStage("welcome");
+    playShutterSound();
+    setShowPrompt(false);
+    setStage("closing");
 
-    timerRef.current = window.setTimeout(() => {
-      setStage("leaving");
-      leaveTimerRef.current = window.setTimeout(() => {
-        onEnter();
-      }, 360);
-    }, WELCOME_DURATION_MS);
+    closeTimerRef.current = window.setTimeout(() => {
+      setStage("welcome");
+      welcomeTimerRef.current = window.setTimeout(() => {
+        setStage("leaving");
+        leaveTimerRef.current = window.setTimeout(() => {
+          onEnter();
+        }, 360);
+      }, WELCOME_DURATION_MS);
+    }, SHUTTER_CLOSE_MS);
   }, [stage, onEnter]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -48,6 +56,9 @@ export function LensIntro({ onEnter }: LensIntroProps) {
     }
   };
 
+  const isClosing = stage === "closing";
+  const isWelcome = stage === "welcome" || stage === "leaving";
+
   return (
     <div
       role="button"
@@ -56,56 +67,124 @@ export function LensIntro({ onEnter }: LensIntroProps) {
       onClick={handleActivate}
       onKeyDown={handleKeyDown}
       className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black select-none transition-opacity duration-400 ${
-        stage === "locked" ? "cursor-pointer opacity-100" : stage === "welcome" ? "cursor-default opacity-100" : "pointer-events-none opacity-0"
+        stage === "locked"
+          ? "cursor-pointer opacity-100"
+          : stage === "leaving"
+            ? "pointer-events-none opacity-0"
+            : "cursor-default opacity-100"
       }`}
     >
-      {/* LOCKED VIEW: Christmas photo booth fitted inside the wide-angle camera lens aperture */}
-      {stage === "locked" && (
+      {/* LOCKED & CLOSING: Real lens barrel background with large centered concave photo booth */}
+      {!isWelcome && (
         <>
-          {/* Center circular image tucked cleanly inside the black lens aperture */}
-          <div className="absolute inset-0 flex items-center justify-center bg-black">
-            <div className="relative flex aspect-square h-[min(92dvh,82vw)] w-[min(92dvh,82vw)] items-center justify-center overflow-hidden rounded-full bg-black shadow-[0_0_90px_rgba(0,0,0,0.95)]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/images/christmas-booth.jpg"
-                alt="Merry Christmas self photo-booth"
-                draggable={false}
-                className="h-full w-full object-contain"
-              />
+          {/* Full-screen real camera lens barrel photo background */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/images/lens-barrel-bg.jpg"
+            alt="카메라 렌즈테 배경"
+            draggable={false}
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center"
+          />
+
+          {/* Subtle dark vignette grounding the edges */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_46%,rgba(0,0,0,0.48)_100%)]"
+          />
+
+          {/* Large centered concave/fisheye Christmas photo booth inside the lens opening */}
+          <div className="relative z-10 flex items-center justify-center">
+            {/* Thin machined metallic integration ring blending seamlessly with real lens barrel */}
+            <div
+              className="relative flex aspect-square h-[min(92dvh,88vw)] w-[min(92dvh,88vw)] items-center justify-center rounded-full p-[6px] sm:p-[9px]"
+              style={{
+                background:
+                  "linear-gradient(142deg, rgba(130,126,118,0.55) 0%, rgba(28,28,28,0.92) 32%, rgba(8,8,9,0.98) 64%, rgba(92,88,82,0.48) 100%)",
+                boxShadow:
+                  "0 26px 75px rgba(0,0,0,0.9), 0 0 0 1px rgba(0,0,0,0.95), inset 0 1.5px 3px rgba(255,248,236,0.32), inset 0 -3px 8px rgba(0,0,0,0.9)",
+              }}
+            >
+              {/* Optical glass aperture cavity */}
+              <div
+                className="relative h-full w-full overflow-hidden rounded-full bg-black"
+                style={{
+                  boxShadow:
+                    "inset 0 12px 32px rgba(0,0,0,0.9), inset 0 -10px 28px rgba(0,0,0,0.85), inset 0 0 0 1px rgba(255,255,255,0.12)",
+                }}
+              >
+                {/* Edited concave/fisheye Christmas photo booth (empty dispenser chute, big fill) */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/images/christmas-booth.jpg?v=8"
+                  alt="Merry Christmas self photo-booth"
+                  draggable={false}
+                  className="h-full w-full scale-[1.11] object-cover"
+                />
+
+                {/* Spherical glass dome edge shadow & subtle optical depth */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-full"
+                  style={{
+                    background:
+                      "radial-gradient(circle at 50% 48%, rgba(255,255,255,0.02) 0%, rgba(255,255,255,0) 58%, rgba(0,0,0,0.22) 78%, rgba(0,0,0,0.68) 100%)",
+                    boxShadow:
+                      "inset 0 3px 12px rgba(255,245,228,0.22), inset 0 -8px 24px rgba(0,0,0,0.72)",
+                  }}
+                />
+
+                {/* Upper-left curved glass specular reflection */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-full"
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 66% 32% at 30% 16%, rgba(255,250,240,0.24) 0%, rgba(255,255,255,0.07) 48%, rgba(255,255,255,0) 74%)",
+                    transform: "rotate(-16deg)",
+                  }}
+                />
+
+                {/* Subtle lower-right lens coating reflection */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-full"
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 30% 16% at 76% 84%, rgba(168,210,255,0.16) 0%, rgba(255,205,160,0.05) 52%, rgba(0,0,0,0) 78%)",
+                    transform: "rotate(-14deg)",
+                  }}
+                />
+
+                {/* Matte-black aperture shutter closing inward on click */}
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 rounded-full border-black transition-all duration-200 ease-in ${
+                    isClosing ? "border-[54vmin]" : "border-[0vmin]"
+                  }`}
+                />
+              </div>
             </div>
           </div>
 
-          {/* Wide-angle lens ring overlay (object-contain keeps 70-300mm / 1:2.8 markings visible on all aspect ratios) */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/images/camera-lens.jpg"
-            alt="카메라 광각 렌즈"
-            draggable={false}
-            className="pointer-events-none absolute inset-0 h-full w-full object-contain lg:object-cover mix-blend-lighten"
-          />
-
-          {/* Subtle vignette for depth */}
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_58%,rgba(0,0,0,0.55)_100%)]" />
-
-          {/* Minimal unobtrusive entrance prompt at bottom (fades out shortly) */}
+          {/* Minimal entrance prompt at bottom (fades out shortly) */}
           <div
-            className={`pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 flex justify-center px-4 transition-opacity duration-500 ${
-              showPrompt ? "opacity-100" : "opacity-0"
+            className={`pointer-events-none absolute inset-x-0 bottom-5 sm:bottom-7 z-20 flex justify-center px-4 transition-opacity duration-500 ${
+              showPrompt && stage === "locked" ? "opacity-100" : "opacity-0"
             }`}
           >
-            <span className="rounded-full border border-white/20 bg-black/55 px-4 py-1.5 text-xs font-medium tracking-wider text-white/85 backdrop-blur-sm">
+            <span className="rounded-full border border-white/20 bg-black/60 px-4 py-1.5 text-xs font-medium tracking-wider text-white/90 backdrop-blur-sm">
               화면을 클릭해 입장하기
             </span>
           </div>
         </>
       )}
 
-      {/* WELCOME TRANSITION: Semi-transparent lens image behind crisp "welcome!" text */}
-      {stage !== "locked" && (
+      {/* WELCOME: Semi-transparent lens barrel background behind "welcome!" */}
+      {isWelcome && (
         <div className="relative flex h-full w-full items-center justify-center bg-black">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/images/camera-lens.jpg"
+            src="/images/lens-barrel-bg.jpg"
             alt=""
             aria-hidden="true"
             draggable={false}

@@ -2,6 +2,14 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+@font-face {
+  font-family: "Great Vibes";
+  src: url("/fonts/great-vibes.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
@@ -9,7 +17,7 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-geist-mono);
-  --font-script: var(--font-script);
+  --font-script: "Great Vibes", "Brush Script MT", cursive;
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -224,7 +232,8 @@
 }
 
 .font-script {
-  font-family: var(--font-script), "Brush Script MT", cursive;
+  font-family: "Great Vibes", "Brush Script MT", cursive;
+  font-weight: 400;
 }
 
 .countdown-pop {

@@ -2,6 +2,52 @@ export type LayoutType = "strip" | "grid" | "rows3" | "diagonal2" | "grid3x3" | 
 
 export type FrameColorId = "black" | "white" | "pink" | "sky" | "butter";
 
+export type DesignFrameId = "film-strip" | "contact-sheet" | "polaroid-collage";
+
+export interface DesignFrameConfig {
+  id: DesignFrameId;
+  label: string;
+  background: string;
+  text: string;
+  subText: string;
+  border: string;
+  slotEmpty: string;
+}
+
+export const DESIGN_FRAMES: DesignFrameConfig[] = [
+  {
+    id: "film-strip",
+    label: "35mm 필름",
+    background: "#070709",
+    text: "#f5efe6",
+    subText: "#b8a995",
+    border: "rgba(255,255,255,0.16)",
+    slotEmpty: "#18181b",
+  },
+  {
+    id: "contact-sheet",
+    label: "필름 시트",
+    background: "#050506",
+    text: "#f4f4f5",
+    subText: "#a1a1aa",
+    border: "rgba(255,255,255,0.14)",
+    slotEmpty: "#161618",
+  },
+  {
+    id: "polaroid-collage",
+    label: "폴라로이드",
+    background: "#eaeae6",
+    text: "#27272a",
+    subText: "#71717a",
+    border: "rgba(0,0,0,0.08)",
+    slotEmpty: "#d9d9d4",
+  },
+];
+
+export function getDesignFrame(id: DesignFrameId): DesignFrameConfig {
+  return DESIGN_FRAMES.find((f) => f.id === id) ?? DESIGN_FRAMES[0];
+}
+
 export type DefaultBackdropId =
   | "pink-flower"
   | "argyle-plaid"
@@ -11,7 +57,7 @@ export type DefaultBackdropId =
 
 export type BackdropId = DefaultBackdropId | "custom";
 
-export type FilterId = "original" | "warm" | "cool";
+export type FilterId = "original" | "warm" | "cool" | "film";
 
 export interface PhotoAdjustments {
   brightness: number; // -50 .. +50
@@ -89,6 +135,8 @@ export interface CapturedPhoto {
   takenAt: number;
   /** Optional per-cut framing (zoom + pan). Travels with the photo on swap. */
   framing?: PhotoFraming;
+  /** Optional Polaroid/Instax paper border around this cut inside the frame. */
+  polaroid?: boolean;
 }
 
 export interface LayoutConfig {
@@ -319,6 +367,12 @@ export const FILTERS: FilterConfig[] = [
     label: "Cool",
     cssFilter: "saturate(0.92) contrast(1.08) brightness(1.05) hue-rotate(8deg)",
     swatchGradient: "linear-gradient(135deg, #e0f2fe 0%, #6495c9 100%)",
+  },
+  {
+    id: "film",
+    label: "Film",
+    cssFilter: "brightness(1.22) contrast(1.24) saturate(0.82)",
+    swatchGradient: "linear-gradient(135deg, #ffffff 0%, #d4d0d8 55%, #3a3642 100%)",
   },
 ];
 

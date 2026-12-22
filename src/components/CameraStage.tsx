@@ -5,6 +5,7 @@ import { Camera, CameraOff, RefreshCw, Upload } from "lucide-react";
 import { cn } from "cn";
 
 import { Button } from "@/components/ui/button";
+import { getCompositeDimensions, getSlotRects } from "@/lib/canvas-renderer";
 import {
   applyFaceEffects,
   detectFacesOnce,
@@ -24,7 +25,6 @@ import {
   type CapturedPhoto,
   type FilterId,
   type LayoutType,
-  SLOT_ASPECT_RATIO,
 } from "@/lib/photobooth";
 
 export interface CameraStageHandle {
@@ -50,21 +50,40 @@ interface CameraStageProps {
 
 type CameraStatus = "initializing" | "ready" | "error";
 
-// Captured originals keep native camera / photo detail (cover-cropped to the slot aspect),
+// Captured originals keep native camera / photo detail (cover-cropped to the EXACT active slot aspect),
 // capped to protect mobile canvas memory. Never upscaled beyond the native pixels.
-const MAX_CAPTURE_WIDTH = 1920;
-const MIN_CAPTURE_WIDTH = 1280;
+const MAX_CAPTURE_DIM = 1920;
+const MIN_CAPTURE_WIDTH = 1080;
 
-function getCaptureSize(sourceWidth: number, sourceHeight: number): { w: number; h: number } {
+function getCaptureSize(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetAspect: number
+): { w: number; h: number } {
+  const safeAspect = targetAspect > 0 ? targetAspect : 4 / 3;
   const srcAspect = sourceWidth / sourceHeight;
-  const nativeW =
-    srcAspect > SLOT_ASPECT_RATIO ? sourceHeight * SLOT_ASPECT_RATIO : sourceWidth;
-  const w = 2 * Math.round(Math.min(MAX_CAPTURE_WIDTH, Math.max(MIN_CAPTURE_WIDTH, nativeW)) / 2);
-  return { w, h: Math.round(w / SLOT_ASPECT_RATIO) };
+  const nativeW = srcAspect > safeAspect ? sourceHeight * safeAspect : sourceWidth;
+  let w = 2 * Math.round(Math.max(MIN_CAPTURE_WIDTH, nativeW) / 2);
+  let h = 2 * Math.round(w / safeAspect / 2);
+
+  // Cap largest dimension so tall portrait slots (e.g. diagonal2/grid3x3) stay within canvas memory limits
+  if (Math.max(w, h) > MAX_CAPTURE_DIM) {
+    const scale = MAX_CAPTURE_DIM / Math.max(w, h);
+    w = 2 * Math.round((w * scale) / 2);
+    h = 2 * Math.round((h * scale) / 2);
+  }
+  return { w, h };
 }
 
-const PREVIEW_WIDTH = 960;
-const PREVIEW_HEIGHT = Math.round(PREVIEW_WIDTH / SLOT_ASPECT_RATIO); // 720
+function getPreviewSize(targetAspect: number): { w: number; h: number } {
+  const safeAspect = targetAspect > 0 ? targetAspect : 4 / 3;
+  if (safeAspect >= 1) {
+    const w = 960;
+    return { w, h: Math.max(2, Math.round(w / safeAspect)) };
+  }
+  const h = 960;
+  return { w: Math.max(2, Math.round(h * safeAspect)), h };
+}
 
 export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>(
   function CameraStage(
@@ -95,6 +114,23 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
     const [errorMessage, setErrorMessage] = React.useState<string>("");
     const [retryCount, setRetryCount] = React.useState<number>(0);
 
+    // Exact composite frame geometry & slot rects (100% shared with final rendered PNG!)
+    const dims = React.useMemo(() => getCompositeDimensions(layout), [layout]);
+    const slotRects = React.useMemo(() => getSlotRects(layout, dims), [layout, dims]);
+    const activeSlotRect = slotRects[activeSlotIndex] ?? slotRects[0];
+    const activeSlotAspect = activeSlotRect
+      ? activeSlotRect.w / activeSlotRect.h
+      : 4 / 3;
+    const activeSlotAspectRef = React.useRef<number>(activeSlotAspect);
+    const previewSize = React.useMemo(
+      () => getPreviewSize(activeSlotAspect),
+      [activeSlotAspect]
+    );
+
+    React.useEffect(() => {
+      activeSlotAspectRef.current = activeSlotAspect;
+    }, [activeSlotAspect]);
+
     React.useEffect(() => {
       filterIdRef.current = filterId;
     }, [filterId]);
@@ -119,7 +155,8 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
 
         const { w: CAPTURE_WIDTH, h: CAPTURE_HEIGHT } = getCaptureSize(
           video.videoWidth,
-          video.videoHeight
+          video.videoHeight,
+          activeSlotAspectRef.current
         );
         const offscreen = document.createElement("canvas");
         offscreen.width = CAPTURE_WIDTH;
@@ -372,7 +409,8 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
         img.onload = () => {
           const { w: CAPTURE_WIDTH, h: CAPTURE_HEIGHT } = getCaptureSize(
             img.naturalWidth || img.width,
-            img.naturalHeight || img.height
+            img.naturalHeight || img.height,
+            activeSlotAspectRef.current
           );
           const offscreen = document.createElement("canvas");
           offscreen.width = CAPTURE_WIDTH;
@@ -427,25 +465,25 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
       ? frameBackdropConfig.isLight
       : baseScreenTheme === "white";
 
-    const renderSlotContent = (idx: number, slotClassName: string) => {
+    const renderSlotContent = (idx: number, style: React.CSSProperties) => {
       const isActive = idx === activeSlotIndex;
       const captured = photos[idx];
 
       return (
         <div
           key={idx}
+          style={style}
           className={cn(
-            "relative overflow-hidden rounded-none",
+            "absolute overflow-hidden",
             isLightFrame ? "bg-zinc-200/80" : "bg-zinc-900",
-            isActive && "ring-2 ring-white/85",
-            slotClassName
+            isActive && "ring-2 ring-white/85 z-10"
           )}
         >
           {isActive ? (
             <canvas
               ref={canvasRef}
-              width={PREVIEW_WIDTH}
-              height={PREVIEW_HEIGHT}
+              width={previewSize.w}
+              height={previewSize.h}
               className={cn(
                 "block h-full w-full object-cover transition-opacity duration-300",
                 status === "ready" ? "opacity-100" : "opacity-0"
@@ -459,12 +497,7 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
               className="block h-full w-full object-cover"
             />
           ) : (
-            <div
-              className={cn(
-                "flex h-full w-full items-center justify-center font-mono text-xs sm:text-sm font-semibold",
-                isLightFrame ? "text-zinc-500" : "text-zinc-500"
-              )}
-            >
+            <div className="flex h-full w-full items-center justify-center font-mono text-xs sm:text-sm font-semibold text-zinc-500">
               0{idx + 1}
             </div>
           )}
@@ -490,81 +523,82 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
       const containerMaxWidth =
         layout === "strip"
           ? "max-w-[180px] sm:max-w-[205px]"
-          : layout === "grid3x3"
-            ? "max-w-[290px] sm:max-w-[340px]"
-            : "max-w-[270px] sm:max-w-[320px]";
+          : "max-w-[270px] sm:max-w-[330px]";
+
+      const borderRadiusPx = dims.slotRadius > 0 ? "2px" : "0px";
+
+      // Exact logo position matching canvas-renderer.ts so capture preview matches result PNG 1:1
+      let logoHeightPct = (dims.footerHeight * 0.21) / dims.height;
+      let logoLeftPct = 50;
+      let logoTopPct = (dims.height - dims.footerHeight / 2) / dims.height;
+
+      if (layout === "rows3" || layout === "hero3") {
+        logoHeightPct = (dims.paddingTop * 0.20) / dims.height;
+        logoLeftPct = 50;
+        logoTopPct = (dims.paddingTop * 0.52) / dims.height;
+      } else if (layout === "diagonal2") {
+        logoHeightPct = (dims.slotHeight * 0.095) / dims.height;
+        logoLeftPct = ((dims.paddingX + dims.slotWidth / 2) / dims.width) * 100;
+        logoTopPct = (dims.paddingTop + dims.slotHeight + dims.gap + dims.slotHeight * 0.5) / dims.height;
+      } else if (layout === "grid3x3") {
+        logoHeightPct = (dims.footerHeight * 0.21) / dims.height;
+        logoLeftPct = ((dims.width - dims.paddingX - dims.footerHeight * 0.105) / dims.width) * 100;
+        logoTopPct = (dims.height - dims.footerHeight / 2) / dims.height;
+      }
 
       return (
         <div
           className={cn(
-            "relative mx-auto w-full px-1 py-1",
-            containerMaxWidth
+            "relative mx-auto w-full overflow-hidden ring-1 transition-colors duration-300 shadow-[0_20px_50px_rgba(0,0,0,0.85)]",
+            containerMaxWidth,
+            frameBackdropConfig
+              ? "ring-white/20"
+              : baseScreenTheme === "white"
+                ? "bg-white ring-black/10"
+                : "bg-black ring-white/15"
           )}
+          style={{
+            aspectRatio: `${dims.width} / ${dims.height}`,
+            ...(frameBackdropConfig
+              ? {
+                  backgroundImage: `url(${frameBackdropConfig.imageUrl})`,
+                  backgroundSize: "cover",
+                  backgroundPosition: "center",
+                }
+              : undefined),
+          }}
         >
-          <div className="relative z-10 flex flex-col gap-2">
-            {(layout === "rows3" || layout === "hero3") && (
-              <div className="flex h-5 sm:h-6 items-center justify-center [&>img]:size-3 [&>img]:sm:size-3.5">
-                {logoMark}
-              </div>
-            )}
+          {/* Scrim matching canvas-renderer.ts so text/slots look identical over backdrop images */}
+          {frameBackdropConfig && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{ backgroundColor: frameBackdropConfig.frameScrim }}
+            />
+          )}
 
-            {layout === "strip" && (
-              <div className="flex flex-col gap-1.5 sm:gap-2">
-                {[0, 1, 2, 3].map((idx) => renderSlotContent(idx, "aspect-[4/3] w-full"))}
-              </div>
-            )}
+          {/* Exact percentage-positioned slots derived directly from getCompositeDimensions & getSlotRects */}
+          {slotRects.map((rect, idx) =>
+            renderSlotContent(idx, {
+              left: `${(rect.x / dims.width) * 100}%`,
+              top: `${(rect.y / dims.height) * 100}%`,
+              width: `${(rect.w / dims.width) * 100}%`,
+              height: `${(rect.h / dims.height) * 100}%`,
+              borderRadius: borderRadiusPx,
+            })
+          )}
 
-            {layout === "grid" && (
-              <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
-                {[0, 1, 2, 3].map((idx) => renderSlotContent(idx, "aspect-[4/3] w-full"))}
-              </div>
-            )}
-
-            {layout === "rows3" && (
-              <div className="flex flex-col gap-1.5 sm:gap-2">
-                {[0, 1, 2].map((idx) => renderSlotContent(idx, "aspect-[20/9] w-full"))}
-              </div>
-            )}
-
-            {layout === "diagonal2" && (
-              <div className="grid grid-cols-2 grid-rows-2 gap-2 sm:gap-2.5">
-                {renderSlotContent(0, "aspect-[3/4] w-full")}
-                <div />
-                <div className="flex items-center justify-center [&>img]:size-4 [&>img]:sm:size-5">
-                  {logoMark}
-                </div>
-                {renderSlotContent(1, "aspect-[3/4] w-full")}
-              </div>
-            )}
-
-            {layout === "grid3x3" && (
-              <div className="grid grid-cols-3 gap-1 sm:gap-1.5">
-                {Array.from({ length: 9 }).map((_, idx) =>
-                  renderSlotContent(idx, "aspect-[4/3] w-full")
-                )}
-              </div>
-            )}
-
-            {layout === "hero3" && (
-              <div className="flex flex-col gap-1.5 sm:gap-2">
-                {renderSlotContent(0, "aspect-[10/9] w-full")}
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[1, 2, 3].map((idx) => renderSlotContent(idx, "aspect-[1/1.05] w-full"))}
-                </div>
-              </div>
-            )}
-
-            {(layout === "strip" || layout === "grid") && (
-              <div className="flex h-6 sm:h-7 items-center justify-center [&>img]:size-3 [&>img]:sm:size-3.5">
-                {logoMark}
-              </div>
-            )}
-
-            {layout === "grid3x3" && (
-              <div className="flex h-5 sm:h-6 items-center justify-end pr-1 [&>img]:size-3 [&>img]:sm:size-3.5">
-                {logoMark}
-              </div>
-            )}
+          {/* Brand logo positioned identically to the final composite PNG */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center [&>img]:h-full [&>img]:w-auto"
+            style={{
+              left: `${logoLeftPct}%`,
+              top: `${logoTopPct * 100}%`,
+              height: `${logoHeightPct * 100}%`,
+            }}
+          >
+            {logoMark}
           </div>
         </div>
       );

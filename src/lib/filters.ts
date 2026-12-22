@@ -134,6 +134,18 @@ function applyPixelFilterFallback(
       r = (r - 128) * 1.08 + 128;
       g = (g - 128) * 1.08 + 128;
       b = (b - 128) * 1.08 + 128;
+    } else if (filterId === "film" && (!monochrome || t < 1)) {
+      // Y2K high-exposure direct flash: lifted highlights, deep blacks, slightly desaturated cool-neutral skin
+      r *= 1.22;
+      g *= 1.21;
+      b *= 1.24;
+      const avg = 0.299 * r + 0.587 * g + 0.114 * b;
+      r = avg + (r - avg) * 0.82;
+      g = avg + (g - avg) * 0.82;
+      b = avg + (b - avg) * 0.82;
+      r = (r - 128) * 1.24 + 128;
+      g = (g - 128) * 1.24 + 128;
+      b = (b - 128) * 1.24 + 128;
     }
 
     if (t > 0) {
@@ -226,6 +238,34 @@ function drawFilterOverlay(
     vignette.addColorStop(1, "rgba(16, 36, 62, 0.12)");
     ctx.fillStyle = vignette;
     ctx.fillRect(dx, dy, dw, dh);
+  } else if (filterId === "film") {
+    // Y2K direct-flash bloom in center + dark falloff at corners + subtle analog dust specks
+    const cx = dx + dw / 2;
+    const cy = dy + dh * 0.46;
+    const radius = Math.max(dw, dh) * 0.72;
+    const flashGrad = ctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, radius);
+    flashGrad.addColorStop(0, "rgba(255, 252, 255, 0.16)");
+    flashGrad.addColorStop(0.52, "rgba(255, 250, 255, 0.02)");
+    flashGrad.addColorStop(1, "rgba(12, 12, 20, 0.34)");
+    ctx.fillStyle = flashGrad;
+    ctx.fillRect(dx, dy, dw, dh);
+
+    // Subtle deterministic analog film dust specks
+    ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+    const specks: [number, number, number][] = [
+      [0.14, 0.22, 0.003],
+      [0.82, 0.18, 0.0025],
+      [0.24, 0.76, 0.0022],
+      [0.74, 0.68, 0.0028],
+      [0.48, 0.14, 0.002],
+      [0.9, 0.52, 0.0024],
+    ];
+    const minDim = Math.min(dw, dh);
+    for (const [rx, ry, rr] of specks) {
+      ctx.beginPath();
+      ctx.arc(dx + dw * rx, dy + dh * ry, Math.max(0.8, minDim * rr), 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();

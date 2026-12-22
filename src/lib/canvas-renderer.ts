@@ -5,11 +5,13 @@ import {
   type CaptionColorId,
   type CaptionFontId,
   type CapturedPhoto,
+  type DesignFrameId,
   type FilterId,
   type FrameColorId,
   getBackdropConfig,
   getCaptionColor,
   getCaptionFont,
+  getDesignFrame,
   getFrameColor,
   type LayoutType,
   type PhotoAdjustments,
@@ -27,6 +29,8 @@ export interface CompositeRenderOptions {
   /** When set, uses the selected default or custom studio backdrop image as the frame background */
   frameBackdropId?: BackdropId | null;
   customBackdropUrl?: string | null;
+  /** Optional procedural design frame (35mm film strip, contact sheet, polaroid collage) */
+  designFrameId?: DesignFrameId | null;
   /** Result-level filter override (Original / Warm / Cool) */
   filterId?: FilterId;
   /** Result-level monochrome toggle (locks color photos to their own captured filterId) */
@@ -402,6 +406,7 @@ export async function renderCompositeToCanvas(
     frameColorId,
     frameBackdropId = null,
     customBackdropUrl = null,
+    designFrameId = null,
     filterId,
     monochrome = false,
     monochromeIntensity = 100,
@@ -421,9 +426,11 @@ export async function renderCompositeToCanvas(
   } = options;
   const dims = getCompositeDimensions(layout);
   const color = getFrameColor(frameColorId);
-  const backdrop = frameBackdropId
-    ? getBackdropConfig(frameBackdropId, customBackdropUrl)
-    : null;
+  const designFrame = designFrameId ? getDesignFrame(designFrameId) : null;
+  const backdrop =
+    !designFrame && frameBackdropId
+      ? getBackdropConfig(frameBackdropId, customBackdropUrl)
+      : null;
 
   canvas.width = Math.round(dims.width * outputScale);
   canvas.height = Math.round(dims.height * outputScale);
@@ -442,7 +449,14 @@ export async function renderCompositeToCanvas(
   let borderColor = color.border;
   let slotEmptyColor = color.slotEmpty;
 
-  if (backdrop) {
+  if (designFrame) {
+    textColor = designFrame.text;
+    subTextColor = designFrame.subText;
+    borderColor = designFrame.border;
+    slotEmptyColor = designFrame.slotEmpty;
+    ctx.fillStyle = designFrame.background;
+    ctx.fillRect(0, 0, dims.width, dims.height);
+  } else if (backdrop) {
     textColor = backdrop.frameText;
     subTextColor = backdrop.frameSubText;
     borderColor = backdrop.frameBorder;
@@ -494,28 +508,170 @@ export async function renderCompositeToCanvas(
     })
   );
 
+  // Organic non-uniform Polaroid/Instax styles per cut (varied rotation, scale, thick edge)
+  const polaroidVariants: { angleDeg: number; scale: number; thickSide: "bottom" | "right" | "left" }[] = [
+    { angleDeg: -2.8, scale: 0.94, thickSide: "right" },
+    { angleDeg: 2.3, scale: 0.97, thickSide: "bottom" },
+    { angleDeg: -1.6, scale: 0.91, thickSide: "left" },
+    { angleDeg: 3.1, scale: 0.96, thickSide: "right" },
+    { angleDeg: -2.2, scale: 0.93, thickSide: "bottom" },
+    { angleDeg: 1.9, scale: 0.97, thickSide: "left" },
+    { angleDeg: -3.0, scale: 0.92, thickSide: "right" },
+    { angleDeg: 2.5, scale: 0.95, thickSide: "bottom" },
+    { angleDeg: -1.4, scale: 0.96, thickSide: "left" },
+  ];
+
+  // Tight overlapping Polaroid collage variants matching reference #3
+  const collageVariants: { angleDeg: number; scale: number; shiftX: number; shiftY: number }[] = [
+    { angleDeg: -1.6, scale: 1.04, shiftX: -4, shiftY: -2 },
+    { angleDeg: 1.2, scale: 1.05, shiftX: 3, shiftY: 2 },
+    { angleDeg: -1.1, scale: 1.04, shiftX: 2, shiftY: -3 },
+    { angleDeg: 1.7, scale: 1.05, shiftX: -3, shiftY: 3 },
+    { angleDeg: -1.3, scale: 1.04, shiftX: 4, shiftY: -2 },
+    { angleDeg: 1.0, scale: 1.05, shiftX: -2, shiftY: 2 },
+    { angleDeg: -1.5, scale: 1.04, shiftX: 3, shiftY: -1 },
+    { angleDeg: 1.4, scale: 1.04, shiftX: -3, shiftY: 2 },
+    { angleDeg: -0.9, scale: 1.05, shiftX: 2, shiftY: -2 },
+  ];
+
   // Draw each slot
   const slotRects = getSlotRects(layout, dims);
-  for (let idx = 0; idx < slotRects.length; idx++) {
+  const drawOrder =
+    designFrameId === "polaroid-collage"
+      ? // Draw center/bottom layers naturally so overlapping edges cast crisp depth shadows
+        slotRects.map((_, i) => i)
+      : slotRects.map((_, i) => i);
+
+  for (const idx of drawOrder) {
     const { x, y, w, h } = slotRects[idx];
     const img = loadedImages[idx];
+    const photo = photos[idx];
 
     if (img) {
-      drawFilteredMedia(ctx, img, {
-        dx: x,
-        dy: y,
-        dw: w,
-        dh: h,
-        filterId: filterId ?? photos[idx]?.filterId ?? "original",
-        monochrome,
-        monochromeIntensity,
-        adjustments,
-        mirrored: false, // Raw photo is already stored mirrored to match preview
-        sourceWidth: img.naturalWidth || img.width,
-        sourceHeight: img.naturalHeight || img.height,
-        radius: dims.slotRadius,
-        framing: photos[idx]?.framing ?? null,
-      });
+      if (designFrameId === "polaroid-collage") {
+        const v = collageVariants[idx % collageVariants.length];
+        const cardW = w * v.scale;
+        const cardH = h * v.scale;
+        const sidePad = Math.round(Math.min(cardW, cardH) * 0.048);
+        const topPad = Math.round(Math.min(cardW, cardH) * 0.046);
+        const botPad = Math.round(Math.min(cardW, cardH) * 0.095);
+
+        ctx.save();
+        ctx.translate(x + w / 2 + v.shiftX, y + h / 2 + v.shiftY);
+        ctx.rotate((v.angleDeg * Math.PI) / 180);
+
+        // Soft paper card shadow
+        ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
+        ctx.shadowBlur = Math.round(Math.min(cardW, cardH) * 0.036);
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = Math.round(Math.min(cardW, cardH) * 0.012);
+
+        // Crisp off-white matte photographic print paper
+        ctx.fillStyle = "#fafaf8";
+        ctx.fillRect(-cardW / 2, -cardH / 2, cardW, cardH);
+
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.08)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-cardW / 2, -cardH / 2, cardW, cardH);
+
+        drawFilteredMedia(ctx, img, {
+          dx: -cardW / 2 + sidePad,
+          dy: -cardH / 2 + topPad,
+          dw: Math.max(10, cardW - sidePad * 2),
+          dh: Math.max(10, cardH - topPad - botPad),
+          filterId: filterId ?? photo?.filterId ?? "original",
+          monochrome,
+          monochromeIntensity,
+          adjustments,
+          mirrored: false,
+          sourceWidth: img.naturalWidth || img.width,
+          sourceHeight: img.naturalHeight || img.height,
+          radius: 0,
+          framing: photo?.framing ?? null,
+        });
+
+        ctx.restore();
+      } else if (photo?.polaroid) {
+        const variant = polaroidVariants[idx % polaroidVariants.length];
+        const cardW = w * variant.scale;
+        const cardH = h * variant.scale;
+        const thin = Math.round(Math.min(cardW, cardH) * 0.065);
+        const thick = Math.round(Math.min(cardW, cardH) * 0.175);
+        const padLeft = variant.thickSide === "left" ? thick : thin;
+        const padRight = variant.thickSide === "right" ? thick : thin;
+        const padTop = thin;
+        const padBottom = variant.thickSide === "bottom" ? thick : thin;
+
+        ctx.save();
+        ctx.translate(x + w / 2, y + h / 2);
+        ctx.rotate((variant.angleDeg * Math.PI) / 180);
+
+        // Soft Polaroid drop shadow
+        ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+        ctx.shadowBlur = Math.round(Math.min(cardW, cardH) * 0.045);
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = Math.round(Math.min(cardW, cardH) * 0.015);
+
+        // Glossy off-white Instax/Polaroid paper card
+        ctx.fillStyle = "#f7f7f5";
+        ctx.beginPath();
+        ctx.roundRect(-cardW / 2, -cardH / 2, cardW, cardH, 6);
+        ctx.fill();
+
+        // Clear shadow before drawing inner photo & subtle border
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.08)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        const innerX = -cardW / 2 + padLeft;
+        const innerY = -cardH / 2 + padTop;
+        const innerW = Math.max(10, cardW - padLeft - padRight);
+        const innerH = Math.max(10, cardH - padTop - padBottom);
+
+        drawFilteredMedia(ctx, img, {
+          dx: innerX,
+          dy: innerY,
+          dw: innerW,
+          dh: innerH,
+          filterId: filterId ?? photo?.filterId ?? "original",
+          monochrome,
+          monochromeIntensity,
+          adjustments,
+          mirrored: false,
+          sourceWidth: img.naturalWidth || img.width,
+          sourceHeight: img.naturalHeight || img.height,
+          radius: 2,
+          framing: photo?.framing ?? null,
+        });
+
+        ctx.restore();
+      } else {
+        drawFilteredMedia(ctx, img, {
+          dx: x,
+          dy: y,
+          dw: w,
+          dh: h,
+          filterId: filterId ?? photo?.filterId ?? "original",
+          monochrome,
+          monochromeIntensity,
+          adjustments,
+          mirrored: false, // Raw photo is already stored mirrored to match preview
+          sourceWidth: img.naturalWidth || img.width,
+          sourceHeight: img.naturalHeight || img.height,
+          radius: dims.slotRadius,
+          framing: photo?.framing ?? null,
+        });
+      }
     } else {
       ctx.save();
       ctx.fillStyle = slotEmptyColor;
@@ -538,6 +694,119 @@ export async function renderCompositeToCanvas(
       ctx.fillText(`0${idx + 1}`, x + w / 2, y + h / 2);
       ctx.restore();
     }
+  }
+
+  // === PROCEDURAL DESIGN FRAME OVERLAY DETAILS ===
+  if (designFrameId === "film-strip") {
+    // 35mm filmstrip white rounded-rectangle sprocket holes along left & right edges + vintage edge numbers
+    ctx.save();
+    const holeW = Math.max(18, Math.round(dims.paddingX * 0.44));
+    const holeH = Math.round(holeW * 1.24);
+    const holeRadius = Math.max(4, Math.round(holeW * 0.22));
+    const leftX = Math.round((dims.paddingX - holeW) * 0.42);
+    const rightX = dims.width - dims.paddingX + Math.round((dims.paddingX - holeW) * 0.58);
+    const pitch = Math.round(holeH * 1.72);
+    const startY = Math.round(holeH * 0.45);
+
+    ctx.fillStyle = "#f4f1ea";
+    for (let hy = startY; hy + holeH < dims.height - startY * 0.4; hy += pitch) {
+      ctx.beginPath();
+      ctx.roundRect(leftX, hy, holeW, holeH, holeRadius);
+      ctx.roundRect(rightX, hy, holeW, holeH, holeRadius);
+      ctx.fill();
+    }
+
+    // Subtle vintage frame numbers along the inner-left edge beside each slot
+    const monoFont = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = "rgba(232, 206, 168, 0.72)";
+    ctx.font = `600 ${Math.max(12, Math.round(dims.paddingX * 0.2))}px ${monoFont}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const numX = Math.round(dims.paddingX * 0.84);
+    slotRects.forEach((r, idx) => {
+      const code = idx % 2 === 0 ? `${32 + Math.floor(idx / 2)}` : `${32 + Math.floor(idx / 2)}A ▸`;
+      ctx.save();
+      ctx.translate(numX, r.y + r.h * 0.28);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(code, 0, 0);
+      ctx.restore();
+    });
+
+    // Thin crisp border around every frame window
+    ctx.strokeStyle = "rgba(255,255,255,0.16)";
+    ctx.lineWidth = 2;
+    slotRects.forEach((r) => ctx.strokeRect(r.x, r.y, r.w, r.h));
+    ctx.restore();
+  } else if (designFrameId === "contact-sheet") {
+    // Medium-format analog contact sheet markings & subtle distressed film edge dust
+    ctx.save();
+    const monoFont = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    const fontSize = Math.max(12, Math.round(Math.min(dims.gap, dims.paddingX) * 0.34));
+    ctx.fillStyle = "rgba(236, 236, 232, 0.84)";
+    ctx.font = `700 ${fontSize}px ${monoFont}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    slotRects.forEach((r, idx) => {
+      const leftLabelX = r.x - Math.max(11, Math.round(dims.gap * 0.42));
+      const rightLabelX = r.x + r.w + Math.max(11, Math.round(dims.gap * 0.42));
+      const isFirstCol = r.x <= dims.paddingX + 4;
+      const isLastCol = r.x + r.w >= dims.width - dims.paddingX - 4;
+
+      // Top/bottom vertical edge markers
+      if (isFirstCol) {
+        ctx.save();
+        ctx.translate(Math.round(dims.paddingX * 0.55), r.y + r.h * 0.22);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(`▸ ${12 + idx}`, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(leftLabelX, r.y + r.h * 0.16);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(`BIIOU 2010TX`, 0, 0);
+        ctx.restore();
+        ctx.save();
+        ctx.translate(leftLabelX, r.y + r.h * 0.52);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(`${64 + idx}`, 0, 0);
+        ctx.restore();
+      }
+
+      if (isLastCol) {
+        ctx.save();
+        ctx.translate(dims.width - Math.round(dims.paddingX * 0.55), r.y + r.h * 0.16);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(`BIIOU 2010TX`, 0, 0);
+        ctx.restore();
+        ctx.save();
+        ctx.translate(dims.width - Math.round(dims.paddingX * 0.55), r.y + r.h * 0.78);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(`▸ ${23 + idx}`, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.translate(rightLabelX, r.y + r.h * 0.8);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(`${90 + idx}`, 0, 0);
+        ctx.restore();
+      }
+
+      // Subtle distressed white analog dust line between stacked vertical frames
+      if (r.y + r.h < dims.height - dims.footerHeight - dims.gap) {
+        const lineY = r.y + r.h + Math.round(dims.gap * 0.5);
+        ctx.fillStyle = "rgba(255,255,255,0.48)";
+        for (let s = 0; s < 14; s++) {
+          const sx = r.x + ((idx * 97 + s * 131) % Math.max(40, r.w - 30));
+          const sw = 4 + ((s * 7 + idx * 3) % 22);
+          const sh = 1 + ((s + idx) % 3);
+          ctx.fillRect(sx, lineY + ((s % 5) - 2) * 2, sw, sh);
+        }
+        ctx.fillStyle = "rgba(236, 236, 232, 0.84)";
+      }
+    });
+
+    ctx.restore();
   }
 
   // Text & brand logo area (adapts naturally per layout & presence of caption/date)
@@ -568,24 +837,24 @@ export async function renderCompositeToCanvas(
 
   if (logoImg) {
     if (layout === "rows3" || layout === "hero3") {
-      logoHeight = Math.round(dims.paddingTop * 0.28);
+      logoHeight = Math.round(dims.paddingTop * 0.20);
       logoCenterX = dims.width / 2;
       logoCenterY = Math.round(dims.paddingTop * 0.52);
     } else if (layout === "diagonal2") {
       // Bottom-left empty space: subtle logo centered cleanly
       const zoneX = dims.paddingX + dims.slotWidth / 2;
       const zoneY = dims.paddingTop + dims.slotHeight + dims.gap;
-      logoHeight = Math.round(dims.slotHeight * 0.13);
+      logoHeight = Math.round(dims.slotHeight * 0.095);
       logoCenterX = zoneX;
       logoCenterY = zoneY + Math.round(dims.slotHeight * 0.5);
     } else if (layout === "grid3x3") {
-      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.24 : 0.28));
+      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.18 : 0.21));
       const lw = Math.round(logoHeight * naturalRatio);
       logoCenterX = dims.width - dims.paddingX - Math.round(lw / 2);
       logoCenterY = footerTop + Math.round(dims.footerHeight * 0.5);
     } else {
       // strip / grid: centered when no text; shifts smoothly to bottom-right when text is shown
-      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.24 : 0.28));
+      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.18 : 0.21));
       const lw = Math.round(logoHeight * naturalRatio);
       logoCenterX = hasText
         ? dims.width - dims.paddingX - Math.round(lw / 2)
