@@ -13,9 +13,14 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "네컷 스튜디오 | 감성 포토부스",
-  description:
-    "PC 웹캠과 스마트폰 전면 카메라로 즐기는 4컷 포토부스. 실시간 필터, 프레임 커스터마이징, 고해상도 PNG 저장 및 공유를 지원합니다.",
+  title: "셀프 포토부스 ｜ biiouphoto",
+  description: "biiouphoto 스튜디오 링크를 눌러 접속하세요.",
+  openGraph: {
+    title: "셀프 포토부스 ｜ biiouphoto",
+    description: "biiouphoto 스튜디오 링크를 눌러 접속하세요.",
+    url: "https://biiouphoto.vercel.app",
+    siteName: "biiouphoto",
+  },
 };
 
 export const viewport: Viewport = {
