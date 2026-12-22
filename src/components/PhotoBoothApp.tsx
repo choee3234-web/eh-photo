@@ -256,16 +256,48 @@ export function PhotoBoothApp() {
     setPendingRetakeIndex(null);
   }, []);
 
+  const resetResultDecorations = React.useCallback(() => {
+    setDesignFrameId(null);
+    setResultMonochrome(false);
+    setResultMonochromeIntensity(100);
+    setPhotoAdjustments(DEFAULT_PHOTO_ADJUSTMENTS);
+    setActiveAdjustKey(null);
+    setCaption("");
+    setCaptionFontId("sans");
+    setCaptionColorId("auto");
+    setCustomCaptionColor("#ff6b81");
+    setColorPaletteOpen(false);
+    setShowDate(false);
+    setCaptionPosition(null);
+    setDatePosition(null);
+    setShowLogo(true);
+    setLogoColorId("auto");
+    setCustomLogoColor("#ffffff");
+    setLogoPaletteOpen(false);
+  }, []);
+
+  const resetSessionSettings = React.useCallback(() => {
+    setSelectedBackdropId(null);
+    setCustomBackdropUrl(null);
+    setBaseScreenTheme("black");
+    setLightsOn(true);
+    setUseBackdropAsFrame(false);
+    setFrameColorId("black");
+    setCaptureFilterId("original");
+    setFaceEffects(DEFAULT_FACE_EFFECTS);
+    resetResultDecorations();
+  }, [resetResultDecorations]);
+
   const handleGoHome = () => {
     cancelSequence();
-    setResultMonochrome(false);
+    resetSessionSettings();
     setPhotos(createEmptySlots(totalCuts));
     setScreen("intro");
   };
 
   const handleGoToLayout = () => {
     cancelSequence();
-    setResultMonochrome(false);
+    resetSessionSettings();
     setPhotos(createEmptySlots(totalCuts));
     setScreen("layout");
   };
@@ -273,7 +305,7 @@ export function PhotoBoothApp() {
   const handleStartFromLayout = () => {
     const count = getCutCount(layout);
     cancelSequence();
-    setResultMonochrome(false);
+    resetSessionSettings();
     setPhotos(createEmptySlots(count));
     setScreen("capture");
   };
@@ -354,7 +386,7 @@ export function PhotoBoothApp() {
 
     const runId = ++runIdRef.current;
     const count = getCutCount(layout);
-    setResultMonochrome(false);
+    resetResultDecorations();
     setPendingRetakeIndex(null);
     setPhotos(createEmptySlots(count));
 
@@ -483,7 +515,7 @@ export function PhotoBoothApp() {
 
   const handleRetakeAll = () => {
     cancelSequence();
-    setResultMonochrome(false);
+    resetSessionSettings();
     setPhotos(createEmptySlots(totalCuts));
     setScreen("capture");
   };
