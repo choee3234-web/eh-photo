@@ -837,24 +837,31 @@ export async function renderCompositeToCanvas(
 
   if (logoImg) {
     if (layout === "rows3" || layout === "hero3") {
-      logoHeight = Math.round(dims.paddingTop * 0.20);
+      logoHeight = Math.round(dims.paddingTop * 0.46);
       logoCenterX = dims.width / 2;
       logoCenterY = Math.round(dims.paddingTop * 0.52);
     } else if (layout === "diagonal2") {
-      // Bottom-left empty space: subtle logo centered cleanly
+      // Bottom-left empty space: untouched per user request (perfect size)
       const zoneX = dims.paddingX + dims.slotWidth / 2;
       const zoneY = dims.paddingTop + dims.slotHeight + dims.gap;
       logoHeight = Math.round(dims.slotHeight * 0.095);
       logoCenterX = zoneX;
       logoCenterY = zoneY + Math.round(dims.slotHeight * 0.5);
     } else if (layout === "grid3x3") {
-      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.18 : 0.21));
+      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.38 : 0.46));
       const lw = Math.round(logoHeight * naturalRatio);
       logoCenterX = dims.width - dims.paddingX - Math.round(lw / 2);
       logoCenterY = footerTop + Math.round(dims.footerHeight * 0.5);
+    } else if (layout === "grid") {
+      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.35 : 0.42));
+      const lw = Math.round(logoHeight * naturalRatio);
+      logoCenterX = hasText
+        ? dims.width - dims.paddingX - Math.round(lw / 2)
+        : Math.round(dims.width / 2);
+      logoCenterY = footerTop + Math.round(dims.footerHeight * 0.5);
     } else {
-      // strip / grid: centered when no text; shifts smoothly to bottom-right when text is shown
-      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.18 : 0.21));
+      // strip: centered when no text; shifts smoothly to bottom-right when text is shown
+      logoHeight = Math.round(dims.footerHeight * (hasText ? 0.29 : 0.34));
       const lw = Math.round(logoHeight * naturalRatio);
       logoCenterX = hasText
         ? dims.width - dims.paddingX - Math.round(lw / 2)

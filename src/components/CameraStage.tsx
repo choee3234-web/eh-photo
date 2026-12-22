@@ -528,12 +528,12 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
       const borderRadiusPx = dims.slotRadius > 0 ? "2px" : "0px";
 
       // Exact logo position matching canvas-renderer.ts so capture preview matches result PNG 1:1
-      let logoHeightPct = (dims.footerHeight * 0.21) / dims.height;
+      let logoHeightPct = (dims.footerHeight * 0.34) / dims.height;
       let logoLeftPct = 50;
       let logoTopPct = (dims.height - dims.footerHeight / 2) / dims.height;
 
       if (layout === "rows3" || layout === "hero3") {
-        logoHeightPct = (dims.paddingTop * 0.20) / dims.height;
+        logoHeightPct = (dims.paddingTop * 0.46) / dims.height;
         logoLeftPct = 50;
         logoTopPct = (dims.paddingTop * 0.52) / dims.height;
       } else if (layout === "diagonal2") {
@@ -541,8 +541,12 @@ export const CameraStage = React.forwardRef<CameraStageHandle, CameraStageProps>
         logoLeftPct = ((dims.paddingX + dims.slotWidth / 2) / dims.width) * 100;
         logoTopPct = (dims.paddingTop + dims.slotHeight + dims.gap + dims.slotHeight * 0.5) / dims.height;
       } else if (layout === "grid3x3") {
-        logoHeightPct = (dims.footerHeight * 0.21) / dims.height;
-        logoLeftPct = ((dims.width - dims.paddingX - dims.footerHeight * 0.105) / dims.width) * 100;
+        logoHeightPct = (dims.footerHeight * 0.46) / dims.height;
+        logoLeftPct = ((dims.width - dims.paddingX - dims.footerHeight * 0.23) / dims.width) * 100;
+        logoTopPct = (dims.height - dims.footerHeight / 2) / dims.height;
+      } else if (layout === "grid") {
+        logoHeightPct = (dims.footerHeight * 0.42) / dims.height;
+        logoLeftPct = 50;
         logoTopPct = (dims.height - dims.footerHeight / 2) / dims.height;
       }
 
