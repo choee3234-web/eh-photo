@@ -14,7 +14,9 @@ pnpm dev
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:1920](http://localhost:1920) (or [http://biiou-photo:1920](http://biiou-photo:1920) after mapping `127.0.0.1 biiou-photo` in your OS `hosts` file) with your browser to see the result.
+
+> Note: Browsers restrict webcam access to HTTPS or `localhost`. For public sharing and mobile camera access, deploy with HTTPS (e.g., Vercel).
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
